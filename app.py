@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import HTMLResponse
 from github import Github, Auth, GithubException
 from dotenv import load_dotenv
 from db import SessionLocal, Review
@@ -10,6 +11,7 @@ from google import genai
 import time
 import threading
 import logging
+import dashboard
 import jobs
 import settings
 from settings import MAX_INLINE_COMMENTS, MODEL_NAME, QUOTA_PAUSE_SECONDS
@@ -389,6 +391,11 @@ async def handle_webhook(request: Request):
 
     log.info(f"Queued review of {repo_name} #{pr_number} ({action}), commit {head_sha[:7]}")
     return {"status": "queued"}
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def show_dashboard():
+    return dashboard.render(dashboard.collect_data())
 
 
 @app.get("/stats")
