@@ -1,0 +1,7 @@
+# Send Docker ONLY what the Dockerfile needs. Everything else, including .env with the
+# keys, is left out, also files added later.
+*
+!requirements.txt
+!*.py
+# a manual script, not part of the app
+test_graph.py
