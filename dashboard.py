@@ -10,7 +10,7 @@ from sqlalchemy import func
 
 from db import Review, ReviewJob, SessionLocal
 
-DAYS_SHOWN = 14
+DAYS_SHOWN = 7
 QUEUE_STATES = ("waiting", "running", "done", "failed")
 
 
@@ -44,8 +44,8 @@ def collect_data() -> dict:
 STYLE = """
 body { font-family: system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 24px 16px;
        background: #0d1117; color: #e6edf3; }
-.cards { display: flex; flex-wrap: wrap; gap: 12px; }
-.card { border: 1px solid #30363d; border-radius: 8px; padding: 12px 16px; min-width: 110px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; }
+.card { border: 1px solid #30363d; border-radius: 8px; padding: 12px 16px; }
 .card b { display: block; font-size: 28px; }
 .bad { border-color: #f85149; color: #f85149; }
 table { width: 100%; border-collapse: collapse; }
@@ -83,8 +83,8 @@ def render(data: dict) -> str:
 <body>
 <h1>🤖 AI Code Reviewer</h1>
 <div class="cards">{cards}</div>
-<h2>Reviews in the last {DAYS_SHOWN} days</h2>
-<table>{days}</table>
 <h2>Latest reviews</h2>
 <table><tr><th>Repository</th><th>PR</th><th>Files</th><th>When (UTC)</th></tr>{latest}</table>
+<h2>Reviews in the last {DAYS_SHOWN} days</h2>
+<table>{days}</table>
 </body></html>"""
