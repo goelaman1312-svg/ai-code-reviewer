@@ -139,21 +139,33 @@ def pct(x):
 
 def make_clients(model_name):
     from dotenv import load_dotenv
-    import google.generativeai as genai
+    from google import genai
+    from google.genai import types
 
     load_dotenv(ROOT / ".env")
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         sys.exit("GEMINI_API_KEY is not set (put it in .env)")
-    genai.configure(api_key=key)
-    reviewer = genai.GenerativeModel(model_name)
-    judge = genai.GenerativeModel(
+    client = genai.Client(api_key=key)
+    reviewer = GeminiModel(client, model_name)
+    judge = GeminiModel(
+        client,
         model_name,
-        generation_config=genai.GenerationConfig(
-            temperature=0, response_mime_type="application/json"
-        ),
+        types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
     )
     return reviewer, judge
+
+
+class GeminiModel:
+    """Tiny wrapper so the rest of this file can keep calling model.generate_content(prompt)."""
+
+    def __init__(self, client, model_name, config=None):
+        self.client, self.model_name, self.config = client, model_name, config
+
+    def generate_content(self, prompt):
+        return self.client.models.generate_content(
+            model=self.model_name, contents=prompt, config=self.config
+        )
 
 
 def call_with_retry(model, prompt):

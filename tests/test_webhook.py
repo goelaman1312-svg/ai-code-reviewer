@@ -212,31 +212,31 @@ class QuotaHandling(unittest.TestCase):
         appmod._quota_blocked_until = 0.0
 
     def test_daily_quota_error_is_not_retried(self):
-        fake_model = mock.Mock()
-        fake_model.generate_content.side_effect = Exception(
+        fake_client = mock.Mock()
+        fake_client.models.generate_content.side_effect = Exception(
             "429 Quota exceeded: GenerateRequestsPerDayPerProjectPerModel-FreeTier")
-        with mock.patch.object(appmod, "model", fake_model), \
+        with mock.patch.object(appmod, "client", fake_client), \
                 mock.patch.object(appmod.time, "sleep") as fake_sleep:
             self.assertIsNone(appmod.generate_with_retry("hi"))
-        self.assertEqual(fake_model.generate_content.call_count, 1)  # no retries
+        self.assertEqual(fake_client.models.generate_content.call_count, 1)  # no retries
         fake_sleep.assert_not_called()                              # no waiting
 
     def test_after_daily_quota_later_calls_do_not_reach_gemini(self):
-        fake_model = mock.Mock()
-        fake_model.generate_content.side_effect = Exception("quota PerDay used up")
-        with mock.patch.object(appmod, "model", fake_model):
+        fake_client = mock.Mock()
+        fake_client.models.generate_content.side_effect = Exception("quota PerDay used up")
+        with mock.patch.object(appmod, "client", fake_client):
             appmod.generate_with_retry("one")
             appmod.generate_with_retry("two")
-        self.assertEqual(fake_model.generate_content.call_count, 1)
+        self.assertEqual(fake_client.models.generate_content.call_count, 1)
 
     def test_per_minute_error_is_still_retried(self):
-        fake_model = mock.Mock()
+        fake_client = mock.Mock()
         ok = mock.Mock(text="fine")
-        fake_model.generate_content.side_effect = [Exception("429 too many requests per minute"), ok]
-        with mock.patch.object(appmod, "model", fake_model), \
+        fake_client.models.generate_content.side_effect = [Exception("429 too many requests per minute"), ok]
+        with mock.patch.object(appmod, "client", fake_client), \
                 mock.patch.object(appmod.time, "sleep"):
             self.assertEqual(appmod.generate_with_retry("hi"), "fine")
-        self.assertEqual(fake_model.generate_content.call_count, 2)
+        self.assertEqual(fake_client.models.generate_content.call_count, 2)
 
 
 if __name__ == "__main__":

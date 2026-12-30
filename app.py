@@ -6,7 +6,7 @@ import os
 import json
 import hmac
 import hashlib
-import google.generativeai as genai
+from google import genai
 import time
 import threading
 from sqlalchemy import func
@@ -42,8 +42,8 @@ check_required_settings()
 auth = Auth.Token(GITHUB_TOKEN)
 gh = Github(auth=auth)
 
-genai.configure(api_key=GEMINI_API_KEY)
-model = genai.GenerativeModel("gemini-3.1-flash-lite")
+MODEL_NAME = "gemini-3.1-flash-lite"
+client = genai.Client(api_key=GEMINI_API_KEY)
 
 # GitHub sends one "pull_request" webhook for many things. These are the ones we review:
 #   opened      - a new PR
@@ -131,7 +131,7 @@ def generate_with_retry(prompt: str):
         return None
     for attempt in range(3):
         try:
-            return model.generate_content(prompt).text
+            return client.models.generate_content(model=MODEL_NAME, contents=prompt).text
         except Exception as e:
             if is_daily_quota_error(e):
                 _quota_blocked_until = time.time() + QUOTA_PAUSE_SECONDS
