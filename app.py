@@ -8,6 +8,7 @@ import hmac
 import hashlib
 import google.generativeai as genai
 import time
+import threading
 from sqlalchemy import func
 from review_graph import make_graph, BUG_RULES
 
@@ -24,6 +25,60 @@ gh = Github(auth=auth)
 
 genai.configure(api_key=GEMINI_API_KEY)
 model = genai.GenerativeModel("gemini-3.1-flash-lite")
+
+# GitHub sends one "pull_request" webhook for many things. These are the ones we review:
+#   opened      - a new PR
+#   reopened    - a closed PR was opened again
+#   synchronize - new commits were pushed to the PR
+REVIEW_ACTIONS = {"opened", "reopened", "synchronize"}
+
+# Texts used when the AI could not answer. They are constants so process_pr_review can
+# tell a failed review from a real one (a failed review must not count as "done").
+AI_UNAVAILABLE_MSG = "The review could not be generated right now because the AI service is rate limited. Please open a new PR in a minute."
+PART_UNAVAILABLE_MSG = "Could not generate this part of the review (AI service rate limited)."
+
+# Reviews running right now, as (repo, pr number, commit) keys. The database only knows
+# about FINISHED reviews, and a review takes minutes. This set stops a second webhook for
+# the same commit from starting a second review while the first one is still running.
+_in_progress = set()
+_in_progress_lock = threading.Lock()
+
+
+def claim_review(repo_name: str, pr_number: int, head_sha: str) -> bool:
+    """Mark this commit as 'being reviewed'. Returns False if someone already claimed it."""
+    key = (repo_name, pr_number, head_sha)
+    with _in_progress_lock:
+        if key in _in_progress:
+            return False
+        _in_progress.add(key)
+        return True
+
+
+def release_review(repo_name: str, pr_number: int, head_sha: str) -> None:
+    with _in_progress_lock:
+        _in_progress.discard((repo_name, pr_number, head_sha))
+
+
+def already_reviewed(repo_name: str, pr_number: int, head_sha: str) -> bool:
+    """True if a finished review of exactly this commit is saved in the database."""
+    if not head_sha:
+        return False
+    try:
+        with SessionLocal() as session:
+            found = (
+                session.query(Review.id)
+                .filter(
+                    Review.repo_name == repo_name,
+                    Review.pr_number == pr_number,
+                    Review.head_sha == head_sha,
+                )
+                .first()
+            )
+            return found is not None
+    except Exception as e:
+        # If the database is down we would rather review twice than not at all.
+        print(f"Could not check review history, reviewing anyway: {e}")
+        return False
 
 
 def verify_signature(body: bytes, signature_header: str) -> bool:
@@ -53,54 +108,83 @@ DIFF:
             print(f"Gemini error (try {attempt + 1}/3): {e}")
             if attempt < 2:
                 time.sleep(40)
-    return "The review could not be generated right now because the AI service is rate limited. Please open a new PR in a minute."
+    return AI_UNAVAILABLE_MSG
 
 
-def process_pr_review(repo_name: str, pr_number: int):
-    repo = gh.get_repo(repo_name)
-    pr = repo.get_pull(pr_number)
-
-    files = []
-    for f in pr.get_files():
-        if f.patch:
-            files.append({"filename": f.filename, "patch": f.patch})
-
-    if not files:
-        pr.create_issue_comment("No reviewable code changes found in this PR.")
-        return
-
-    files_count = len(files)
-    files = files[:8]  # free Gemini limit: review at most 8 files per PR
-
-    print(f"Reviewing {len(files)} file(s) with LangGraph...")
-    try:
-        graph = make_graph(ask_gemini)
-        result = graph.invoke({"files": files, "findings": [], "summary": ""})
-        review = result["summary"]
-    except Exception as e:
-        print(f"Graph failed, falling back to single prompt: {e}")
-        diff_text = "".join(f"File: {x['filename']}\n{x['patch']}\n\n" for x in files)
-        review = get_ai_review(diff_text)
-
-    if files_count > 8:
-        review += f"\n\n_Note: only the first 8 of {files_count} files were reviewed._"
-
-    pr.create_issue_comment(f"### 🤖 AI Code Review\n\n{review}")
-
+def save_review(repo_name, pr_number, head_sha, files_count, review_text):
+    """Store a finished review. head_sha is what lets us skip this commit next time."""
     try:
         with SessionLocal() as session:
             session.add(
                 Review(
                     repo_name=repo_name,
                     pr_number=pr_number,
+                    head_sha=head_sha,
                     files_count=files_count,
-                    review_text=review,
+                    review_text=review_text,
                 )
             )
             session.commit()
-        print("Review posted and saved to database!")
+        print("Review saved to database!")
     except Exception as e:
         print(f"Review posted, but saving to database failed: {e}")
+
+
+def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
+    try:
+        repo = gh.get_repo(repo_name)
+        pr = repo.get_pull(pr_number)
+        short_sha = head_sha[:7] if head_sha else "unknown"
+
+        files = []
+        for f in pr.get_files():
+            if f.patch:
+                files.append({"filename": f.filename, "patch": f.patch})
+
+        if not files:
+            message = "No reviewable code changes found in this PR."
+            pr.create_issue_comment(message)
+            # Remember it, otherwise every push would post this same comment again.
+            save_review(repo_name, pr_number, head_sha, 0, message)
+            return
+
+        files_count = len(files)
+        files = files[:8]  # free Gemini limit: review at most 8 files per PR
+
+        # Count how many AI calls failed, so a half-failed review is not saved as "done".
+        failed_calls = []
+
+        def ask(prompt: str) -> str:
+            text = ask_gemini(prompt)
+            if text == PART_UNAVAILABLE_MSG:
+                failed_calls.append(prompt)
+            return text
+
+        print(f"Reviewing {len(files)} file(s) with LangGraph...")
+        try:
+            graph = make_graph(ask)
+            result = graph.invoke({"files": files, "findings": [], "summary": ""})
+            review = result["summary"]
+        except Exception as e:
+            print(f"Graph failed, falling back to single prompt: {e}")
+            diff_text = "".join(f"File: {x['filename']}\n{x['patch']}\n\n" for x in files)
+            review = get_ai_review(diff_text)
+            if review == AI_UNAVAILABLE_MSG:
+                failed_calls.append(diff_text)
+
+        if files_count > 8:
+            review += f"\n\n_Note: only the first 8 of {files_count} files were reviewed._"
+
+        pr.create_issue_comment(f"### 🤖 AI Code Review (commit `{short_sha}`)\n\n{review}")
+
+        # A review where the AI failed is posted but NOT remembered under this commit,
+        # so the next event for the same commit (for example a reopen) can try again.
+        remembered_sha = None if failed_calls else head_sha
+        save_review(repo_name, pr_number, remembered_sha, files_count, review)
+    finally:
+        # Always free the "being reviewed" claim, even if something crashed above.
+        release_review(repo_name, pr_number, head_sha)
+
 
 def ask_gemini(prompt: str) -> str:
     for attempt in range(3):
@@ -110,7 +194,7 @@ def ask_gemini(prompt: str) -> str:
             print(f"Gemini error (try {attempt + 1}/3): {e}")
             if attempt < 2:
                 time.sleep(40)
-    return "Could not generate this part of the review (AI service rate limited)."
+    return PART_UNAVAILABLE_MSG
 
 
 @app.post("/webhook")
@@ -122,14 +206,25 @@ async def handle_webhook(request: Request, background_tasks: BackgroundTasks):
         raise HTTPException(status_code=403, detail="Invalid signature")
 
     payload = json.loads(body)
+    action = payload.get("action")
 
-    if payload.get("action") == "opened":
-        repo_name = payload["repository"]["full_name"]
-        pr_number = payload["pull_request"]["number"]
+    if action not in REVIEW_ACTIONS:
+        return {"status": "ok"}  # labeled, closed, edited... nothing to review
 
-        print(f"New PR opened: {repo_name} #{pr_number}")
-        background_tasks.add_task(process_pr_review, repo_name, pr_number)
+    repo_name = payload["repository"]["full_name"]
+    pr_number = payload["pull_request"]["number"]
+    head_sha = payload["pull_request"]["head"]["sha"]  # the commit this event is about
 
+    if already_reviewed(repo_name, pr_number, head_sha):
+        print(f"Skipping {repo_name} #{pr_number} ({action}): commit {head_sha[:7]} already reviewed")
+        return {"status": "skipped", "reason": "this commit was already reviewed"}
+
+    if not claim_review(repo_name, pr_number, head_sha):
+        print(f"Skipping {repo_name} #{pr_number} ({action}): commit {head_sha[:7]} is being reviewed")
+        return {"status": "skipped", "reason": "a review of this commit is already running"}
+
+    print(f"Reviewing {repo_name} #{pr_number} ({action}), commit {head_sha[:7]}")
+    background_tasks.add_task(process_pr_review, repo_name, pr_number, head_sha)
     return {"status": "ok"}
 
 @app.get("/stats")
