@@ -76,6 +76,28 @@ class Base(unittest.TestCase):
             session.commit()
 
 
+class Signature(unittest.TestCase):
+    """The check that a webhook really came from GitHub."""
+
+    BODY = b'{"action": "opened"}'
+
+    def sign(self, body, secret=b"test-secret"):
+        return "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
+
+    def test_correct_signature_is_accepted(self):
+        self.assertTrue(appmod.verify_signature(self.BODY, self.sign(self.BODY)))
+
+    def test_wrong_secret_is_rejected(self):
+        self.assertFalse(appmod.verify_signature(self.BODY, self.sign(self.BODY, b"guess")))
+
+    def test_changed_message_is_rejected(self):
+        self.assertFalse(appmod.verify_signature(self.BODY + b" ", self.sign(self.BODY)))
+
+    def test_missing_signature_is_rejected(self):
+        self.assertFalse(appmod.verify_signature(self.BODY, None))
+        self.assertFalse(appmod.verify_signature(self.BODY, ""))
+
+
 class WebhookDecisions(Base):
     """Does the webhook put a job in the queue when it should, and only then?"""
 
@@ -358,6 +380,28 @@ class ReviewWithRealGraph(Base):
         self.run_review(pr, gemini)
         places = [(c["path"], c["line"]) for c in pr.create_review.call_args.kwargs["comments"]]
         self.assertEqual(places, [("a.py", 1), ("b.py", 1)])
+
+
+class WholeJourney(Base):
+    """Webhook -> queue -> worker -> graph -> review on GitHub, with only the outside world faked."""
+
+    def test_a_bug_between_two_files_ends_up_on_its_line(self):
+        def gemini(prompt, config=None):
+            if "ALL the files" not in prompt:
+                return "[]"  # each file looks fine on its own
+            return json.dumps([{"file": "b.py", "line": 2, "severity": "High",
+                                "problem": "wrong number of arguments", "fix": ""}])
+
+        pr = FakePR([("a.py", "@@ -0,0 +1 @@\n+def f(x): pass"), ("b.py", "@@ -0,0 +1,2 @@\n+from a import f\n+f(1, 2)")])
+        self.assertEqual(post_event(self.client, "opened").json(), {"status": "queued"})
+        with mock.patch.object(appmod, "gh", fake_github(pr)), \
+                mock.patch.object(appmod, "generate_with_retry", side_effect=gemini):
+            self.assertTrue(jobs.run_one(appmod.handle_job))
+
+        comments = pr.create_review.call_args.kwargs["comments"]
+        self.assertEqual([(c["path"], c["line"]) for c in comments], [("b.py", 2)])
+        self.assertEqual(all_jobs()[0].status, "done")
+        self.assertEqual(post_event(self.client, "reopened").json()["status"], "skipped")
 
 
 class SettingsFileInReview(Base):
