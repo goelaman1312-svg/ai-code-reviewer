@@ -8,16 +8,17 @@ from langgraph.graph import StateGraph, START, END
 BUG_RULES = """Report ONLY definite bugs. A definite bug is one of these:
 - code that crashes or raises an error on input it is meant to handle
 - code that returns a wrong result
-- a real security vulnerability (injection, hardcoded secret, unsafe deserialization,
-  path traversal, weak hashing of passwords, predictable tokens, secrets in logs, and similar)
+- a real security vulnerability (injection, hardcoded secrets or credentials such as passwords,
+  API keys and tokens written in the source, unsafe deserialization, path traversal, weak hashing
+  of passwords, predictable tokens, secrets in logs, and similar)
 - a resource leak, or a race condition in code that is stated to run concurrently
 
 For every bug, name the line and state the exact input or situation in which it goes wrong.
 
 Do NOT report any of these: missing input validation, missing error handling or logging,
 missing tests, style or naming, performance, floating-point precision for money, retry or
-backoff tuning, "could be more robust", misuse by some caller you cannot see, or anything
-that depends on code that is not shown. Do not invent vulnerabilities that do not apply
+backoff tuning, theoretical timing attacks on ordinary string comparison, "could be more
+robust", misuse by some caller you cannot see, or anything that depends on code that is not shown. Do not invent vulnerabilities that do not apply
 (for example XSS when no HTML is produced). If you are not sure it is a real bug, leave it out."""
 
 
