@@ -18,6 +18,8 @@ MAX_CHUNK_CHARS = 12000         # biggest piece of a diff sent in one AI call
 MAX_CHUNKS_PER_FILE = 5
 OVERVIEW_CHARS_PER_FILE = 6000  # per file, when the AI sees all files at once
 QUOTA_PAUSE_SECONDS = 3600      # how long to stop calling Gemini after the daily limit
+PAGE_LIMIT_PER_VISITOR = 30     # visits per minute to /dashboard and /stats
+PAGE_LIMIT_TOTAL = 120          # the same, for all visitors together
 
 
 # ---------- secrets and addresses ----------

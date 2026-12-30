@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import Depends, FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse
 from github import Github, Auth, GithubException
 from dotenv import load_dotenv
@@ -13,6 +13,7 @@ import threading
 import logging
 import dashboard
 import jobs
+from rate_limit import limit_page_visits
 import settings
 from settings import MAX_INLINE_COMMENTS, MODEL_NAME, QUOTA_PAUSE_SECONDS
 from log_setup import setup_logging
@@ -393,12 +394,12 @@ async def handle_webhook(request: Request):
     return {"status": "queued"}
 
 
-@app.get("/dashboard", response_class=HTMLResponse)
+@app.get("/dashboard", response_class=HTMLResponse, dependencies=[Depends(limit_page_visits)])
 def show_dashboard():
     return dashboard.render(dashboard.collect_data())
 
 
-@app.get("/stats")
+@app.get("/stats", dependencies=[Depends(limit_page_visits)])
 def stats():
     with SessionLocal() as session:
         total = session.query(func.count(Review.id)).scalar()
