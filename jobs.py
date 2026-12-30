@@ -1,0 +1,159 @@
+"""A small job queue stored in the database (table: review_jobs).
+
+Why: a review takes minutes. If the server only remembers the work in memory, a restart
+loses it, and many PRs arriving together all hit Gemini at the same moment. With a queue:
+  - the webhook only writes a "job" row and answers GitHub at once,
+  - ONE worker takes the oldest waiting job, reviews it, and marks it done,
+  - a failed job is tried again later (up to MAX_ATTEMPTS),
+  - a job left "running" by a crashed server is put back in the queue,
+  - a database rule (unique repo + PR + commit) makes a duplicate job impossible.
+
+Job life cycle:   waiting --> running --> done
+                     ^           |
+                     +-- retry --+--> failed (after MAX_ATTEMPTS)
+"""
+import time
+from collections import namedtuple
+from datetime import datetime, timedelta
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+
+from db import SessionLocal, ReviewJob
+
+WAITING, RUNNING, DONE, FAILED = "waiting", "running", "done", "failed"
+
+MAX_ATTEMPTS = 3              # how many times one job may be tried
+RETRY_DELAY_SECONDS = 60      # wait this long (times the attempt number) before a retry
+STUCK_AFTER_SECONDS = 30 * 60  # a job "running" longer than this is assumed dead
+POLL_SECONDS = 2              # how often the worker looks for a new job
+RECOVERY_EVERY_SECONDS = 60   # how often the worker looks for stuck jobs
+
+Job = namedtuple("Job", "id repo_name pr_number head_sha attempts")
+
+
+def _now() -> datetime:
+    return datetime.utcnow()
+
+
+def enqueue_job(repo_name: str, pr_number: int, head_sha: str) -> bool:
+    """Put a review job in the queue. Returns False if this commit already has a job that
+    is waiting or running (so a duplicate is never created)."""
+    with SessionLocal() as session:
+        session.add(ReviewJob(repo_name=repo_name, pr_number=pr_number, head_sha=head_sha, status=WAITING))
+        try:
+            session.commit()
+            return True
+        except IntegrityError:
+            session.rollback()  # a job for this exact commit exists already
+
+        # A finished or failed job may be queued again (for example the AI failed last time).
+        # The WHERE clause makes this safe: a waiting or running job is never touched.
+        result = session.execute(
+            update(ReviewJob)
+            .where(
+                ReviewJob.repo_name == repo_name,
+                ReviewJob.pr_number == pr_number,
+                ReviewJob.head_sha == head_sha,
+                ReviewJob.status.in_([DONE, FAILED]),
+            )
+            .values(status=WAITING, attempts=0, last_error=None, run_after=_now(),
+                    started_at=None, finished_at=None)
+        )
+        session.commit()
+        return result.rowcount == 1
+
+
+def claim_next_job():
+    """Take the oldest job that is ready. Returns a Job, or None if there is nothing to do.
+    The UPDATE only succeeds if the job is still 'waiting', so two workers can never
+    take the same job."""
+    with SessionLocal() as session:
+        now = _now()
+        row = session.execute(
+            select(ReviewJob)
+            .where(ReviewJob.status == WAITING, ReviewJob.run_after <= now)
+            .order_by(ReviewJob.id)
+            .limit(1)
+        ).scalars().first()
+        if row is None:
+            return None
+        job = Job(row.id, row.repo_name, row.pr_number, row.head_sha, row.attempts + 1)
+        result = session.execute(
+            update(ReviewJob)
+            .where(ReviewJob.id == row.id, ReviewJob.status == WAITING)
+            .values(status=RUNNING, attempts=ReviewJob.attempts + 1, started_at=now)
+        )
+        session.commit()
+        return job if result.rowcount == 1 else None
+
+
+def complete_job(job_id: int) -> None:
+    with SessionLocal() as session:
+        session.execute(
+            update(ReviewJob).where(ReviewJob.id == job_id).values(status=DONE, finished_at=_now())
+        )
+        session.commit()
+
+
+def fail_job(job_id: int, error, attempts: int) -> None:
+    """The review crashed. Try again later, or give up after MAX_ATTEMPTS."""
+    give_up = attempts >= MAX_ATTEMPTS
+    values = dict(last_error=str(error)[:1000], finished_at=_now())
+    if give_up:
+        values["status"] = FAILED
+    else:
+        values["status"] = WAITING
+        values["run_after"] = _now() + timedelta(seconds=RETRY_DELAY_SECONDS * attempts)
+    with SessionLocal() as session:
+        session.execute(update(ReviewJob).where(ReviewJob.id == job_id).values(**values))
+        session.commit()
+
+
+def requeue_stuck_jobs() -> int:
+    """If the server died while a job was 'running', nobody will ever finish it.
+    Put such jobs back in the queue (or mark them failed if they were tried too often)."""
+    cutoff = _now() - timedelta(seconds=STUCK_AFTER_SECONDS)
+    stuck = (ReviewJob.status == RUNNING) & (ReviewJob.started_at < cutoff)
+    with SessionLocal() as session:
+        gave_up = session.execute(
+            update(ReviewJob).where(stuck, ReviewJob.attempts >= MAX_ATTEMPTS)
+            .values(status=FAILED, last_error="stuck while running", finished_at=_now())
+        ).rowcount
+        again = session.execute(
+            update(ReviewJob).where(stuck, ReviewJob.attempts < MAX_ATTEMPTS)
+            .values(status=WAITING, run_after=_now())
+        ).rowcount
+        session.commit()
+        return gave_up + again
+
+
+def run_one(handler) -> bool:
+    """Take one job and run handler(job) on it. Returns True if a job was processed."""
+    job = claim_next_job()
+    if job is None:
+        return False
+    try:
+        handler(job)
+        complete_job(job.id)
+    except Exception as e:  # noqa: BLE001 - any crash means "try again later"
+        print(f"Job {job.id} ({job.repo_name} #{job.pr_number}) failed on try {job.attempts}: {e}")
+        fail_job(job.id, e, job.attempts)
+    return True
+
+
+def run_worker(handler, stop_event) -> None:
+    """The worker loop: runs until stop_event is set. Only ONE job runs at a time."""
+    last_recovery = 0.0
+    while not stop_event.is_set():
+        try:
+            if time.time() - last_recovery >= RECOVERY_EVERY_SECONDS:
+                last_recovery = time.time()
+                recovered = requeue_stuck_jobs()
+                if recovered:
+                    print(f"Put {recovered} stuck job(s) back in the queue")
+            if not run_one(handler):
+                stop_event.wait(POLL_SECONDS)
+        except Exception as e:  # noqa: BLE001 - e.g. the database is briefly down
+            print(f"Worker problem, will keep going: {e}")
+            stop_event.wait(POLL_SECONDS * 5)

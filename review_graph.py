@@ -35,7 +35,9 @@ def merge_chunk_findings(texts):
     return "\n".join(real) if real else "No issues found."
 
 
-def make_graph(ask_ai):
+def make_graph(ask_ai, pause_seconds=13):
+    # pause_seconds: wait after each AI call. The evaluation script keeps the default;
+    # the app passes 0 because it spaces the calls itself (see wait_for_turn in app.py).
     def review_files(state: ReviewState):
         findings = []
         for f in state["files"]:
@@ -54,7 +56,7 @@ List each bug as one short bullet. If there are none, reply exactly: No issues f
 File: {f['filename']}{part}
 {chunk}"""
                 texts.append(ask_ai(prompt))
-                time.sleep(13)
+                time.sleep(pause_seconds)
             text = merge_chunk_findings(texts)
             if skipped > 0:
                 text += f"\n(Note: {skipped} more part(s) of this very large file were not reviewed.)"
@@ -80,7 +82,7 @@ If there are none, reply exactly: No cross-file issues found.
 
 {joined}"""
         text = ask_ai(prompt)
-        time.sleep(13)
+        time.sleep(pause_seconds)
         if "no cross-file issues found" in text.lower():
             return {}
         return {"findings": state["findings"] + [f"**Cross-file check**\n{text}"]}

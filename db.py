@@ -1,7 +1,7 @@
 import os
 from datetime import datetime
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, text, Column, Integer, String, Text, DateTime
+from sqlalchemy import create_engine, text, Column, Integer, String, Text, DateTime, UniqueConstraint
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 load_dotenv()
@@ -28,6 +28,25 @@ class Review(Base):
     # saved before this column existed, and for reviews where the AI failed.
     head_sha = Column(String, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ReviewJob(Base):
+    """One entry in the review queue (see jobs.py). The unique rule means the same
+    commit of the same PR can never be queued twice."""
+    __tablename__ = "review_jobs"
+    __table_args__ = (UniqueConstraint("repo_name", "pr_number", "head_sha", name="uq_review_job_commit"),)
+
+    id = Column(Integer, primary_key=True)
+    repo_name = Column(String, nullable=False)
+    pr_number = Column(Integer, nullable=False)
+    head_sha = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="waiting", index=True)  # waiting/running/done/failed
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error = Column(Text)
+    run_after = Column(DateTime, nullable=False, default=datetime.utcnow)  # do not start before this
+    created_at = Column(DateTime, default=datetime.utcnow)
+    started_at = Column(DateTime)
+    finished_at = Column(DateTime)
 
 
 Base.metadata.create_all(engine)
