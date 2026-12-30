@@ -9,7 +9,7 @@ import hashlib
 import google.generativeai as genai
 import time
 from sqlalchemy import func
-from review_graph import make_graph
+from review_graph import make_graph, BUG_RULES
 
 load_dotenv()
 
@@ -23,7 +23,7 @@ auth = Auth.Token(GITHUB_TOKEN)
 gh = Github(auth=auth)
 
 genai.configure(api_key=GEMINI_API_KEY)
-model = genai.GenerativeModel("gemini-3.8-flash")
+model = genai.GenerativeModel("gemini-3.1-flash-lite")
 
 
 def verify_signature(body: bytes, signature_header: str) -> bool:
@@ -37,8 +37,10 @@ def verify_signature(body: bytes, signature_header: str) -> bool:
 
 def get_ai_review(diff_text: str) -> str:
     prompt = f"""You are a senior software engineer doing a code review.
-Review the following code diff. Point out bugs, potential issues, and suggestions for improvement.
-Keep it concise and use bullet points.
+Review the following code diff.
+{BUG_RULES}
+
+Keep it concise and use bullet points. If there are no bugs, reply exactly: No issues found.
 
 DIFF:
 {diff_text}
