@@ -14,6 +14,7 @@ import jobs
 from sqlalchemy import func
 from review_graph import make_graph, BUG_RULES
 from chunking import shorten_patch
+from repo_config import CONFIG_FILE, load_config
 from findings import (
     AIUnavailable, GEMINI_CONFIG, count_line, most_serious_first, render_comment, render_text,
 )
@@ -226,9 +227,10 @@ def save_review(repo_name, pr_number, head_sha, files_count, review_text):
 MAX_INLINE_COMMENTS = 20
 
 
-def post_review(repo, pr, head_sha: str, title: str, findings: list, notes: list) -> None:
+def post_review(repo, pr, head_sha: str, title: str, findings: list, notes: list, info: list = ()) -> None:
     """Post one GitHub "review": a short summary on top and one comment on each bug line.
-    Findings that cannot be put on a line are listed in the summary, so none is lost."""
+    Findings that cannot be put on a line are listed in the summary, so none is lost.
+    notes = parts that could not be reviewed normally. info = extra remarks for the reader."""
     ordered = most_serious_first(findings)
     # The diff we read is the PR's latest one. If someone pushed again meanwhile, the line
     # numbers may not match the commit of this job, so we do not attach comments to lines.
@@ -244,7 +246,7 @@ def post_review(repo, pr, head_sha: str, title: str, findings: list, notes: list
             parts.append("No issues found.")
         if in_summary:
             parts.append(render_text(in_summary))
-        return "\n\n".join(parts + notes)
+        return "\n\n".join(parts + notes + list(info))
 
     commit = repo.get_commit(head_sha)
     others = [f for f in ordered if f not in inline]
@@ -264,20 +266,30 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
     pr = repo.get_pull(pr_number)
     short_sha = head_sha[:7] if head_sha else "unknown"
 
-    files = []
+    # The repository's own settings, as they are in the commit we review.
+    config, config_problems = load_config(repo, head_sha)
+    info = [f"_Note: problem in `{CONFIG_FILE}`: {p}._" for p in config_problems]
+
+    files, ignored = [], 0
     for f in pr.get_files():
-        if f.patch:
+        if not f.patch:
+            continue
+        if config.is_ignored(f.filename):
+            ignored += 1
+        else:
             files.append({"filename": f.filename, "patch": f.patch})
+    if ignored:
+        info.append(f"_Note: {ignored} file(s) skipped because of `{CONFIG_FILE}`._")
 
     if not files:
-        message = "No reviewable code changes found in this PR."
+        message = "\n\n".join(["No reviewable code changes found in this PR."] + info)
         pr.create_issue_comment(message)
         # Remember it, otherwise every push would post this same comment again.
         save_review(repo_name, pr_number, head_sha, 0, message)
         return
 
     files_count = len(files)
-    files = files[:8]  # free Gemini limit: review at most 8 files per PR
+    files = files[:config.max_files]
 
     # Count how many AI calls failed, so a half-failed review is not saved as "done".
     failed_calls = []
@@ -298,7 +310,7 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
     print(f"Reviewing {len(files)} file(s) with LangGraph...")
     result = None  # stays None if the graph crashes
     try:
-        graph = make_graph(ask, ask_json, pause_seconds=0)
+        graph = make_graph(ask, ask_json, pause_seconds=0, extra_rules=config.extra_rules)
         result = graph.invoke({"files": files, "findings": [], "summary": ""})
         review = result["summary"]  # the plain text version, saved in the database
     except Exception as e:
@@ -308,16 +320,15 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
         if review.startswith(AI_UNAVAILABLE_MSG):
             failed_calls.append(diff_text)
 
-    extra_notes = []
-    if files_count > 8:
-        extra_notes.append(f"_Note: only the first 8 of {files_count} files were reviewed._")
-        review += f"\n\n{extra_notes[0]}"
+    if files_count > len(files):
+        info.append(f"_Note: only the first {len(files)} of {files_count} files were reviewed._")
+    review = "\n\n".join([review] + info)
 
     title = f"### 🤖 AI Code Review (commit `{short_sha}`)"
     if result is None:  # plain text fallback: there are no findings to put on lines
         pr.create_issue_comment(f"{title}\n\n{review}")
     else:
-        post_review(repo, pr, head_sha, title, result["findings"], result["notes"] + extra_notes)
+        post_review(repo, pr, head_sha, title, result["findings"], result["notes"], info)
 
     # A review where the AI failed is posted but NOT remembered under this commit,
     # so the next event for the same commit (for example a reopen) can try again.

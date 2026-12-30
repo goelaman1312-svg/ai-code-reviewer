@@ -50,7 +50,7 @@ def review_prompt(intro: str, answer_rules: str, code: str) -> str:
 {code}"""
 
 
-def make_graph(ask_ai, ask_json, pause_seconds=13):
+def make_graph(ask_ai, ask_json, pause_seconds=13, extra_rules=""):
     # ask_ai(prompt) returns plain text. ask_json(prompt) returns JSON text in the shape of
     # findings.RESPONSE_SCHEMA, or raises AIUnavailable.
     # pause_seconds: wait after each AI call. The evaluation script keeps the default;
@@ -64,18 +64,20 @@ def make_graph(ask_ai, ask_json, pause_seconds=13):
         return call
 
     text_ai, json_ai = paused(ask_ai), paused(ask_json)
+    # extra_rules comes from the repository's .reviewer.yml file.
+    owner_rules = f"\n\nThe repository owner also asks you to report these:\n{extra_rules}" if extra_rules else ""
 
     def get_findings(intro, code, allowed, label):
         """One review question. Gives back (findings, notes)."""
         try:
-            found = ask_for_findings(json_ai, review_prompt(intro, ANSWER_RULES, code), allowed)
+            found = ask_for_findings(json_ai, review_prompt(intro, ANSWER_RULES + owner_rules, code), allowed)
         except AIUnavailable as e:
             return [], [f"**{label}**: {e}"]
         if found is not None:
             return found, []
         # The form was unreadable twice: ask for a normal text review so nothing is lost.
         rules = "List each bug as one short bullet. If there are none, reply exactly: No issues found."
-        text = text_ai(review_prompt(intro, rules, code))
+        text = text_ai(review_prompt(intro, rules + owner_rules, code))
         return [], [] if is_clean(text) else [f"**{label}**\n{text}"]
 
     def review_files(state: ReviewState):

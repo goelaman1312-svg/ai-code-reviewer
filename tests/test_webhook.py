@@ -229,6 +229,18 @@ class QueueRules(Base):
         self.assertEqual(started, [appmod.handle_job])
 
 
+def fake_github(pr, config_text=None):
+    """A fake GitHub. config_text is the content of .reviewer.yml (None = no such file)."""
+    fake_gh = mock.Mock()
+    repo = fake_gh.get_repo.return_value
+    repo.get_pull.return_value = pr
+    if config_text is None:
+        repo.get_contents.side_effect = GithubException(404, {}, {})
+    else:
+        repo.get_contents.return_value = mock.Mock(decoded_content=config_text.encode())
+    return fake_gh
+
+
 class FakePR:
     def __init__(self, patches):
         self.files = [mock.Mock(filename=name, patch=patch) for name, patch in patches]
@@ -258,9 +270,8 @@ class FakeGraph:
 class ProcessReview(Base):
     """What process_pr_review does once the worker has started it."""
 
-    def run_review(self, pr, ai_answer="- real bug on line 3", sha=SHA_1):
-        fake_gh = mock.Mock()
-        fake_gh.get_repo.return_value.get_pull.return_value = pr
+    def run_review(self, pr, ai_answer="- real bug on line 3", sha=SHA_1, config_text=None):
+        fake_gh = fake_github(pr, config_text)
         with mock.patch.object(appmod, "gh", fake_gh), \
                 mock.patch.object(appmod, "ask_gemini", return_value=ai_answer), \
                 mock.patch.object(appmod, "make_graph", side_effect=lambda ask, ask_json, **kw: FakeGraph(ask)):
@@ -302,9 +313,8 @@ class ProcessReview(Base):
 class ReviewWithRealGraph(Base):
     """The real graph, with only Gemini and GitHub faked."""
 
-    def run_review(self, pr, gemini):
-        fake_gh = mock.Mock()
-        fake_gh.get_repo.return_value.get_pull.return_value = pr
+    def run_review(self, pr, gemini, config_text=None):
+        fake_gh = fake_github(pr, config_text)
         with mock.patch.object(appmod, "gh", fake_gh), \
                 mock.patch.object(appmod, "generate_with_retry", side_effect=gemini):
             appmod.process_pr_review(REPO, 7, SHA_1)
@@ -348,6 +358,49 @@ class ReviewWithRealGraph(Base):
         self.run_review(pr, gemini)
         places = [(c["path"], c["line"]) for c in pr.create_review.call_args.kwargs["comments"]]
         self.assertEqual(places, [("a.py", 1), ("b.py", 1)])
+
+
+class SettingsFileInReview(Base):
+    """.reviewer.yml changes what is reviewed and how."""
+
+    PATCH = "@@ -0,0 +1 @@\n+x"
+
+    def run_review(self, pr, config_text):
+        self.prompts = []
+
+        def gemini(prompt, config=None):
+            self.prompts.append(prompt)
+            return "[]"
+
+        with mock.patch.object(appmod, "gh", fake_github(pr, config_text)), \
+                mock.patch.object(appmod, "generate_with_retry", side_effect=gemini):
+            appmod.process_pr_review(REPO, 7, SHA_1)
+
+    def test_ignored_files_are_not_sent_and_extra_rules_are(self):
+        pr = FakePR([("a.py", self.PATCH), ("docs/b.py", self.PATCH)])
+        self.run_review(pr, "ignore: ['docs/']\nextra_rules: Report every print call.")
+        self.assertEqual(len(self.prompts), 1)
+        self.assertNotIn("docs/b.py", self.prompts[0])
+        self.assertIn("Report every print call.", self.prompts[0])
+        self.assertIn("1 file(s) skipped", pr.posted())
+        self.assertIn("No issues found", pr.posted())  # a note must not hide the verdict
+
+    def test_max_files_limits_the_review(self):
+        pr = FakePR([("a.py", self.PATCH), ("b.py", self.PATCH)])
+        self.run_review(pr, "max_files: 1")
+        self.assertIn("only the first 1 of 2 files", pr.posted())
+
+    def test_broken_file_still_reviews_and_says_so(self):
+        pr = FakePR([("a.py", self.PATCH)])
+        self.run_review(pr, "ignore: [")
+        self.assertIn("not valid YAML", pr.posted())
+        self.assertIn("No issues found", pr.posted())
+
+    def test_everything_ignored(self):
+        pr = FakePR([("a.py", self.PATCH)])
+        self.run_review(pr, "ignore: ['*.py']")
+        self.assertEqual(self.prompts, [])
+        self.assertIn("skipped because of", pr.create_issue_comment.call_args.args[0])
 
 
 class PostReview(unittest.TestCase):
