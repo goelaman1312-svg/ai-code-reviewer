@@ -31,6 +31,8 @@ import app as appmod  # noqa: E402
 from db import SessionLocal, Review, ReviewJob  # noqa: E402
 import jobs  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from findings import Finding  # noqa: E402
+from github import GithubException  # noqa: E402
 
 REPO = "owner/repo"
 SHA_1 = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -231,6 +233,12 @@ class FakePR:
     def __init__(self, patches):
         self.files = [mock.Mock(filename=name, patch=patch) for name, patch in patches]
         self.create_issue_comment = mock.Mock()
+        self.create_review = mock.Mock()
+        self.head = mock.Mock(sha=SHA_1)
+
+    def posted(self):
+        """The summary text of the review that was posted."""
+        return self.create_review.call_args.kwargs["body"]
 
     def get_files(self):
         return self.files
@@ -243,7 +251,8 @@ class FakeGraph:
         self.ask = ask
 
     def invoke(self, state):
-        return {"summary": self.ask("review this")}
+        text = self.ask("review this")
+        return {"summary": text, "findings": [], "notes": [text]}
 
 
 class ProcessReview(Base):
@@ -254,13 +263,13 @@ class ProcessReview(Base):
         fake_gh.get_repo.return_value.get_pull.return_value = pr
         with mock.patch.object(appmod, "gh", fake_gh), \
                 mock.patch.object(appmod, "ask_gemini", return_value=ai_answer), \
-                mock.patch.object(appmod, "make_graph", side_effect=lambda ask, **kw: FakeGraph(ask)):
+                mock.patch.object(appmod, "make_graph", side_effect=lambda ask, ask_json, **kw: FakeGraph(ask)):
             appmod.process_pr_review(REPO, 7, sha)
 
     def test_good_review_is_posted_with_the_commit_and_saved(self):
         pr = FakePR([("a.py", "+x")])
         self.run_review(pr)
-        comment = pr.create_issue_comment.call_args.args[0]
+        comment = pr.posted()
         self.assertIn("1111111", comment)  # short commit id shown in the PR
         self.assertIn("real bug on line 3", comment)
         saved = all_reviews()
@@ -270,7 +279,7 @@ class ProcessReview(Base):
     def test_failed_ai_review_is_not_remembered_so_it_can_be_retried(self):
         pr = FakePR([("a.py", "+x")])
         self.run_review(pr, ai_answer=appmod.PART_UNAVAILABLE_MSG)
-        pr.create_issue_comment.assert_called_once()  # the user still sees a message
+        pr.create_review.assert_called_once()  # the user still sees a message
         self.assertEqual([r.head_sha for r in all_reviews()], [None])
         self.assertFalse(appmod.already_reviewed(REPO, 7, SHA_1))
 
@@ -288,6 +297,97 @@ class ProcessReview(Base):
         with mock.patch.object(appmod, "gh", fake_gh):
             jobs.run_one(appmod.handle_job)
         self.assertEqual(all_jobs()[0].status, "waiting")  # will be tried again
+
+
+class ReviewWithRealGraph(Base):
+    """The real graph, with only Gemini and GitHub faked."""
+
+    def run_review(self, pr, gemini):
+        fake_gh = mock.Mock()
+        fake_gh.get_repo.return_value.get_pull.return_value = pr
+        with mock.patch.object(appmod, "gh", fake_gh), \
+                mock.patch.object(appmod, "generate_with_retry", side_effect=gemini):
+            appmod.process_pr_review(REPO, 7, SHA_1)
+        return pr.posted()
+
+    def test_findings_reach_the_comment_with_their_line(self):
+        def gemini(prompt, config=None):
+            self.assertIsNotNone(config)  # every call asks for the JSON form
+            return json.dumps([{"file": "a.py", "line": 1, "severity": "High",
+                                "problem": "divides by zero", "fix": "check first"}])
+
+        pr = FakePR([("a.py", "@@ -0,0 +1 @@\n+x = 1 / 0")])
+        comment = self.run_review(pr, gemini)
+        self.assertIn("1 issue(s) found:** 1 High", comment)
+        self.assertNotIn("divides by zero", comment)  # it is on the line, not repeated on top
+        inline = pr.create_review.call_args.kwargs["comments"]
+        self.assertEqual(inline, [{"path": "a.py", "line": 1, "side": "RIGHT",
+                                   "body": "**High:** divides by zero\n\n**Fix:** check first"}])
+        self.assertTrue(appmod.already_reviewed(REPO, 7, SHA_1))
+
+    def test_unreachable_ai_never_says_no_issues_and_is_not_remembered(self):
+        comment = self.run_review(FakePR([("a.py", "@@ -0,0 +1 @@\n+x")]), lambda prompt, config=None: None)
+        self.assertIn(appmod.PART_UNAVAILABLE_MSG, comment)
+        self.assertNotIn("No issues found", comment)
+        self.assertFalse(appmod.already_reviewed(REPO, 7, SHA_1))
+
+    def test_unreadable_form_falls_back_to_a_text_review(self):
+        def gemini(prompt, config=None):
+            return "not json" if config else "- text bug on line 1"
+
+        comment = self.run_review(FakePR([("a.py", "@@ -0,0 +1 @@\n+x")]), gemini)
+        self.assertIn("text bug on line 1", comment)
+
+    def test_the_same_line_is_not_reported_twice_by_the_cross_file_step(self):
+        def gemini(prompt, config=None):
+            name = "b.py" if "File: b.py" in prompt and "ALL the files" not in prompt else "a.py"
+            return json.dumps([{"file": name, "line": 1, "severity": "Low", "problem": "bug", "fix": ""}])
+
+        patch = "@@ -0,0 +1 @@\n+x"
+        pr = FakePR([("a.py", patch), ("b.py", patch)])
+        self.run_review(pr, gemini)
+        places = [(c["path"], c["line"]) for c in pr.create_review.call_args.kwargs["comments"]]
+        self.assertEqual(places, [("a.py", 1), ("b.py", 1)])
+
+
+class PostReview(unittest.TestCase):
+    def post(self, findings, pr=None):
+        self.pr = pr or FakePR([])
+        appmod.post_review(mock.Mock(), self.pr, SHA_1, "TITLE", findings, [])
+        return self.pr.create_review.call_args.kwargs
+
+    def bug(self, line=3, problem="bug"):
+        return Finding("a.py", line, "Low", problem)
+
+    def test_a_finding_without_a_line_goes_in_the_summary(self):
+        sent = self.post([self.bug(line=None, problem="somewhere")])
+        self.assertEqual(sent["comments"], [])
+        self.assertIn("somewhere", sent["body"])
+
+    def test_extra_comments_over_the_limit_go_in_the_summary(self):
+        sent = self.post([self.bug(line=i) for i in range(1, 26)])
+        self.assertEqual(len(sent["comments"]), appmod.MAX_INLINE_COMMENTS)
+        self.assertIn("line 25", sent["body"])
+
+    def test_rejected_line_comments_are_posted_in_the_summary_instead(self):
+        pr = FakePR([])
+        pr.create_review.side_effect = [GithubException(422, {}, {}), None]
+        sent = self.post([self.bug(problem="rejected one")], pr)
+        self.assertEqual(sent["comments"], [])
+        self.assertIn("rejected one", sent["body"])
+
+    def test_other_github_errors_are_left_to_the_job_queue(self):
+        pr = FakePR([])
+        pr.create_review.side_effect = GithubException(500, {}, {})
+        with self.assertRaises(GithubException):
+            self.post([self.bug()], pr)
+
+    def test_no_line_comments_if_a_newer_commit_was_pushed(self):
+        pr = FakePR([])
+        pr.head.sha = SHA_2
+        sent = self.post([self.bug()], pr)
+        self.assertEqual(sent["comments"], [])
+        self.assertIn("line 3", sent["body"])
 
 
 class CallSpacing(unittest.TestCase):

@@ -1,4 +1,4 @@
-from app import ask_gemini
+from app import ask_gemini, ask_gemini_json
 from review_graph import make_graph
 
 files = [
@@ -6,5 +6,5 @@ files = [
     {"filename": "b.py", "patch": "+def last(l):\n+    return l[len(l)]"},
 ]
 
-result = make_graph(ask_gemini).invoke({"files": files, "findings": [], "summary": ""})
+result = make_graph(ask_gemini, ask_gemini_json).invoke({"files": files, "findings": [], "summary": ""})
 print(result["summary"])

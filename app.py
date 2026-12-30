@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
-from github import Github, Auth
+from github import Github, Auth, GithubException
 from dotenv import load_dotenv
 from db import SessionLocal, Review
 import os
@@ -14,6 +14,9 @@ import jobs
 from sqlalchemy import func
 from review_graph import make_graph, BUG_RULES
 from chunking import shorten_patch
+from findings import (
+    AIUnavailable, GEMINI_CONFIG, count_line, most_serious_first, render_comment, render_text,
+)
 
 load_dotenv()
 
@@ -156,8 +159,9 @@ def is_permanent_error(reason: str) -> bool:
     return reason in ("the Gemini API key was rejected", "the Gemini model was not found")
 
 
-def generate_with_retry(prompt: str):
-    """Ask Gemini, retrying short problems. Returns the text, or None if it failed
+def generate_with_retry(prompt: str, config: dict = None):
+    """Ask Gemini, retrying short problems. config can force a JSON answer.
+    Returns the text, or None if it failed
     (the reason is then in _last_failure_reason)."""
     global _quota_blocked_until, _last_failure_reason
     if time.time() < _quota_blocked_until:
@@ -167,7 +171,7 @@ def generate_with_retry(prompt: str):
     for attempt in range(3):
         try:
             wait_for_turn()
-            return client.models.generate_content(model=MODEL_NAME, contents=prompt).text
+            return client.models.generate_content(model=MODEL_NAME, contents=prompt, config=config).text
         except Exception as e:
             _last_failure_reason = describe_ai_error(e)
             if is_daily_quota_error(e):
@@ -218,6 +222,42 @@ def save_review(repo_name, pr_number, head_sha, files_count, review_text):
         print(f"Review posted, but saving to database failed: {e}")
 
 
+# GitHub limits how fast comments can be made, and a wall of comments is hard to read.
+MAX_INLINE_COMMENTS = 20
+
+
+def post_review(repo, pr, head_sha: str, title: str, findings: list, notes: list) -> None:
+    """Post one GitHub "review": a short summary on top and one comment on each bug line.
+    Findings that cannot be put on a line are listed in the summary, so none is lost."""
+    ordered = most_serious_first(findings)
+    # The diff we read is the PR's latest one. If someone pushed again meanwhile, the line
+    # numbers may not match the commit of this job, so we do not attach comments to lines.
+    lines_match = pr.head.sha == head_sha
+    inline = [f for f in ordered if f.line and lines_match][:MAX_INLINE_COMMENTS]
+    comments = [{"path": f.file, "line": f.line, "side": "RIGHT", "body": render_comment(f)} for f in inline]
+
+    def body(in_summary: list) -> str:
+        parts = [title]
+        if ordered:
+            parts.append(count_line(ordered))
+        elif not notes:
+            parts.append("No issues found.")
+        if in_summary:
+            parts.append(render_text(in_summary))
+        return "\n\n".join(parts + notes)
+
+    commit = repo.get_commit(head_sha)
+    others = [f for f in ordered if f not in inline]
+    try:
+        pr.create_review(commit=commit, body=body(others), event="COMMENT", comments=comments)
+    except GithubException as e:
+        if e.status != 422 or not comments:
+            raise  # the job queue will retry
+        # One line GitHub does not accept rejects the WHOLE review, so post everything on top.
+        print(f"GitHub rejected the line comments, posting them in the summary instead: {e}")
+        pr.create_review(commit=commit, body=body(ordered), event="COMMENT", comments=[])
+
+
 def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
     """Review one PR commit and post the result. If it raises, the job queue retries it."""
     repo = gh.get_repo(repo_name)
@@ -248,11 +288,19 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
             failed_calls.append(prompt)
         return text
 
+    def ask_json(prompt: str) -> str:
+        try:
+            return ask_gemini_json(prompt)
+        except AIUnavailable:
+            failed_calls.append(prompt)
+            raise
+
     print(f"Reviewing {len(files)} file(s) with LangGraph...")
+    result = None  # stays None if the graph crashes
     try:
-        graph = make_graph(ask, pause_seconds=0)
+        graph = make_graph(ask, ask_json, pause_seconds=0)
         result = graph.invoke({"files": files, "findings": [], "summary": ""})
-        review = result["summary"]
+        review = result["summary"]  # the plain text version, saved in the database
     except Exception as e:
         print(f"Graph failed, falling back to single prompt: {e}")
         diff_text = "".join(f"File: {x['filename']}\n{shorten_patch(x['patch'], 8000)}\n\n" for x in files)
@@ -260,10 +308,16 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
         if review.startswith(AI_UNAVAILABLE_MSG):
             failed_calls.append(diff_text)
 
+    extra_notes = []
     if files_count > 8:
-        review += f"\n\n_Note: only the first 8 of {files_count} files were reviewed._"
+        extra_notes.append(f"_Note: only the first 8 of {files_count} files were reviewed._")
+        review += f"\n\n{extra_notes[0]}"
 
-    pr.create_issue_comment(f"### 🤖 AI Code Review (commit `{short_sha}`)\n\n{review}")
+    title = f"### 🤖 AI Code Review (commit `{short_sha}`)"
+    if result is None:  # plain text fallback: there are no findings to put on lines
+        pr.create_issue_comment(f"{title}\n\n{review}")
+    else:
+        post_review(repo, pr, head_sha, title, result["findings"], result["notes"] + extra_notes)
 
     # A review where the AI failed is posted but NOT remembered under this commit,
     # so the next event for the same commit (for example a reopen) can try again.
@@ -281,6 +335,14 @@ def ask_gemini(prompt: str) -> str:
     if text is not None:
         return text
     return f"{PART_UNAVAILABLE_MSG} Reason: {_last_failure_reason}."
+
+
+def ask_gemini_json(prompt: str) -> str:
+    """Like ask_gemini, but the answer must be the JSON form described in findings.py."""
+    text = generate_with_retry(prompt, GEMINI_CONFIG)
+    if text is None:
+        raise AIUnavailable(f"{PART_UNAVAILABLE_MSG} Reason: {_last_failure_reason}.")
+    return text
 
 
 @app.post("/webhook")

@@ -7,6 +7,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import review_graph  # noqa: E402
+from diff_lines import number_patch  # noqa: E402
 from chunking import split_patch, shorten_patch, MAX_CHUNKS_PER_FILE  # noqa: E402
 
 
@@ -61,13 +62,13 @@ class GraphWithBigFiles(unittest.TestCase):
     def run_graph(self, files):
         prompts = []
 
-        def fake_ask(prompt):
+        def fake_ask_json(prompt):
             prompts.append(prompt)
-            return "No issues found." if "final review" not in prompt else "SUMMARY"
+            return "[]"
 
         with mock.patch.object(review_graph.time, "sleep"):
-            graph = review_graph.make_graph(fake_ask)
-            result = graph.invoke({"files": files, "findings": [], "summary": ""})
+            graph = review_graph.make_graph(None, fake_ask_json)
+            result = graph.invoke({"files": files, "findings": [], "notes": [], "summary": ""})
         return prompts, result
 
     def test_small_file_is_one_call_with_the_plain_prompt(self):
@@ -75,7 +76,7 @@ class GraphWithBigFiles(unittest.TestCase):
         prompts, _ = self.run_graph([{"filename": "a.py", "patch": patch}])
         per_file = [p for p in prompts if "Review only this file's diff" in p]
         self.assertEqual(len(per_file), 1)
-        self.assertIn(f"File: a.py\n{patch}", per_file[0])
+        self.assertIn(f"File: a.py\n{number_patch(patch)}", per_file[0])
         self.assertNotIn("part 1 of", per_file[0])
 
     def test_big_file_is_reviewed_in_several_calls(self):
@@ -90,13 +91,8 @@ class GraphWithBigFiles(unittest.TestCase):
         prompts, result = self.run_graph([{"filename": "huge.py", "patch": patch}])
         per_file = [p for p in prompts if "Review only this file's diff" in p]
         self.assertEqual(len(per_file), MAX_CHUNKS_PER_FILE)
-        summary_prompt = prompts[-1]
-        self.assertIn("were not reviewed", summary_prompt)
-
-    def test_merge_drops_clean_parts(self):
-        merged = review_graph.merge_chunk_findings(["No issues found.", "- bug A", "No issues found"])
-        self.assertEqual(merged, "- bug A")
-        self.assertEqual(review_graph.merge_chunk_findings(["No issues found."] * 2), "No issues found.")
+        self.assertIn("were not reviewed", result["summary"])
+        self.assertNotIn("No issues found", result["summary"])
 
 
 if __name__ == "__main__":

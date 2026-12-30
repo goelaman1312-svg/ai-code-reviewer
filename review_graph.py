@@ -2,6 +2,8 @@ import time
 from typing import TypedDict, List
 from langgraph.graph import StateGraph, START, END
 from chunking import split_patch, shorten_patch, MAX_CHUNKS_PER_FILE
+from diff_lines import commentable_lines, number_patch
+from findings import AIUnavailable, ask_for_findings, render_text
 
 
 # One shared definition of what is worth reporting. Generic advice ("add validation",
@@ -25,49 +27,83 @@ robust", misuse by some caller you cannot see, or anything that depends on code 
 
 class ReviewState(TypedDict):
     files: List[dict]
-    findings: List[str]
+    findings: list  # Finding objects (see findings.py)
+    notes: List[str]  # things that could not be turned into findings
     summary: str
 
 
-def merge_chunk_findings(texts):
-    """Combine the answers for the pieces of one file. Pieces with no bugs are dropped."""
-    real = [t for t in texts if t.strip().rstrip(".").lower() != "no issues found"]
-    return "\n".join(real) if real else "No issues found."
+# Added to prompts that expect the filled-in form.
+ANSWER_RULES = """Each line of the diff starts with its line number, then "|". For "line" use that number.
+Lines without a number were removed. If there are no bugs, return an empty list."""
 
 
-def make_graph(ask_ai, pause_seconds=13):
-    # pause_seconds: wait after each AI call. The evaluation script keeps the default;
-    # the app passes 0 because it spaces the calls itself (see wait_for_turn in app.py).
-    def review_files(state: ReviewState):
-        findings = []
-        for f in state["files"]:
-            # A big diff is cut into pieces (a small one stays as one piece, unchanged).
-            chunks = split_patch(f["patch"])
-            skipped = len(chunks) - MAX_CHUNKS_PER_FILE
-            chunks = chunks[:MAX_CHUNKS_PER_FILE]
-            texts = []
-            for i, chunk in enumerate(chunks, start=1):
-                part = f" (part {i} of {len(chunks)}, the diff of this file was split because it is large)" if len(chunks) > 1 else ""
-                prompt = f"""You are a senior software engineer. Review only this file's diff.
+def is_clean(text: str) -> bool:
+    return text.strip().rstrip(".").lower() in ("no issues found", "no cross-file issues found")
+
+
+def review_prompt(intro: str, answer_rules: str, code: str) -> str:
+    return f"""{intro}
 {BUG_RULES}
 
-List each bug as one short bullet. If there are none, reply exactly: No issues found.
+{answer_rules}
 
-File: {f['filename']}{part}
-{chunk}"""
-                texts.append(ask_ai(prompt))
+{code}"""
+
+
+def make_graph(ask_ai, ask_json, pause_seconds=13):
+    # ask_ai(prompt) returns plain text. ask_json(prompt) returns JSON text in the shape of
+    # findings.RESPONSE_SCHEMA, or raises AIUnavailable.
+    # pause_seconds: wait after each AI call. The evaluation script keeps the default;
+    # the app passes 0 because it spaces the calls itself (see wait_for_turn in app.py).
+    def paused(ask):
+        def call(prompt):
+            try:
+                return ask(prompt)
+            finally:
                 time.sleep(pause_seconds)
-            text = merge_chunk_findings(texts)
+        return call
+
+    text_ai, json_ai = paused(ask_ai), paused(ask_json)
+
+    def get_findings(intro, code, allowed, label):
+        """One review question. Gives back (findings, notes)."""
+        try:
+            found = ask_for_findings(json_ai, review_prompt(intro, ANSWER_RULES, code), allowed)
+        except AIUnavailable as e:
+            return [], [f"**{label}**: {e}"]
+        if found is not None:
+            return found, []
+        # The form was unreadable twice: ask for a normal text review so nothing is lost.
+        rules = "List each bug as one short bullet. If there are none, reply exactly: No issues found."
+        text = text_ai(review_prompt(intro, rules, code))
+        return [], [] if is_clean(text) else [f"**{label}**\n{text}"]
+
+    def review_files(state: ReviewState):
+        findings, notes = [], []
+        for f in state["files"]:
+            name = f["filename"]
+            allowed = {name: commentable_lines(f["patch"])}
+            # Numbers are added BEFORE cutting, so every piece keeps the right numbers.
+            chunks = split_patch(number_patch(f["patch"]))
+            skipped = len(chunks) - MAX_CHUNKS_PER_FILE
+            chunks = chunks[:MAX_CHUNKS_PER_FILE]
+            for i, chunk in enumerate(chunks, start=1):
+                part = f" (part {i} of {len(chunks)}, the diff of this file was split because it is large)" if len(chunks) > 1 else ""
+                new_findings, new_notes = get_findings(
+                    "You are a senior software engineer. Review only this file's diff.",
+                    f"File: {name}{part}\n{chunk}", allowed, name)
+                findings += new_findings
+                notes += new_notes
             if skipped > 0:
-                text += f"\n(Note: {skipped} more part(s) of this very large file were not reviewed.)"
-            findings.append(f"**{f['filename']}**\n{text}")
-        return {"findings": findings}
+                notes.append(f"**{name}**: {skipped} more part(s) of this very large file were not reviewed.")
+        return {"findings": findings, "notes": notes}
 
     def cross_file_check(state: ReviewState):
         # The per-file step cannot see other files, so it misses bugs that only
         # show up when two files are read together (wrong arguments, wrong return type...).
-        joined = "\n\n".join(f"File: {f['filename']}\n{shorten_patch(f['patch'])}" for f in state["files"])
-        prompt = f"""You are a senior software engineer. Below are ALL the files changed in one pull request.
+        joined = "\n\n".join(
+            f"File: {f['filename']}\n{shorten_patch(number_patch(f['patch']))}" for f in state["files"])
+        intro = """You are a senior software engineer. Below are ALL the files changed in one pull request.
 Look ONLY for bugs that appear because of how these files interact, for example:
 - a function called with the wrong number, order or type of arguments
 - a return value used as if it had a different type or shape than the function returns
@@ -76,35 +112,25 @@ Look ONLY for bugs that appear because of how these files interact, for example:
   first file documents (for example milliseconds passed where seconds are expected)
 - a result that can be None or empty, used by the other file without a check
 Do NOT repeat problems inside a single file.
-{BUG_RULES}
-Only report a problem if you can name the exact line and what goes wrong there.
-If there are none, reply exactly: No cross-file issues found.
-
-{joined}"""
-        text = ask_ai(prompt)
-        time.sleep(pause_seconds)
-        if "no cross-file issues found" in text.lower():
-            return {}
-        return {"findings": state["findings"] + [f"**Cross-file check**\n{text}"]}
+Only report a problem if you can name the exact line and what goes wrong there."""
+        allowed = {f["filename"]: commentable_lines(f["patch"]) for f in state["files"]}
+        found, notes = get_findings(intro, joined, allowed, "Cross-file check")
+        # Do not report the same line twice.
+        taken = {(x.file, x.line) for x in state["findings"] if x.line}
+        found = [x for x in found if (x.file, x.line) not in taken]
+        return {"findings": state["findings"] + found, "notes": state["notes"] + notes}
 
     def needs_cross_file(state: ReviewState):
         return "cross_file_check" if len(state["files"]) > 1 else "summarize"
 
     def summarize(state: ReviewState):
-        joined = "\n\n".join(state["findings"])
-        prompt = f"""Below are findings from a code review.
-Write the final review: start with a one-line overall verdict, then group the issues
-under High, Medium and Low severity. Keep it concise.
-
-Rules:
-- Use ONLY the issues listed below. Do not add new issues, advice or suggestions of your own.
-- Ignore entries that say "No issues found".
-- Leave out any severity heading that has no issues; do not write "None".
-- Merge duplicate entries about the same problem into one bullet.
-- If no real issues are listed, reply exactly: No issues found.
-
-{joined}"""
-        return {"summary": ask_ai(prompt)}
+        # Plain code, no AI call: it cannot invent problems.
+        parts = []
+        if state["findings"]:
+            parts.append(render_text(state["findings"]))
+        elif not state["notes"]:
+            parts.append("No issues found.")
+        return {"summary": "\n\n".join(parts + state["notes"])}
 
     g = StateGraph(ReviewState)
     g.add_node("review_files", review_files)

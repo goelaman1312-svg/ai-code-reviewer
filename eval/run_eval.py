@@ -192,9 +192,15 @@ def run_review(reviewer, pipeline, files, pause):
         return out
 
     if pipeline == "graph":
+        from findings import GEMINI_CONFIG
         from review_graph import make_graph
 
-        graph = make_graph(ask)
+        form_model = GeminiModel(reviewer.client, reviewer.model_name, GEMINI_CONFIG)
+
+        def ask_json(prompt):
+            return call_with_retry(form_model, prompt)  # the graph does the pausing
+
+        graph = make_graph(ask, ask_json)
         return graph.invoke({"files": files, "findings": [], "summary": ""})["summary"]
 
     # "single": same prompt as get_ai_review in app.py
