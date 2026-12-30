@@ -303,6 +303,45 @@ class CallSpacing(unittest.TestCase):
         appmod._last_call_time = 0.0
 
 
+class FailureReasons(unittest.TestCase):
+    def setUp(self):
+        appmod._quota_blocked_until = 0.0
+
+    def tearDown(self):
+        appmod._quota_blocked_until = 0.0
+
+    def test_the_reason_is_named_in_plain_words(self):
+        cases = {
+            "400 API key not valid. Please pass a valid API key.": "the Gemini API key was rejected",
+            "403 PERMISSION_DENIED": "the Gemini API key was rejected",
+            "404 models/xyz is not found": "the Gemini model was not found",
+            "429 RESOURCE_EXHAUSTED too many requests": "Gemini is busy (too many requests per minute)",
+            "quota PerDay used up": "the Gemini daily limit is used up",
+            "something strange": "an unexpected error from Gemini",
+        }
+        for error_text, expected in cases.items():
+            self.assertEqual(appmod.describe_ai_error(Exception(error_text)), expected, error_text)
+
+    def test_a_rejected_key_is_not_retried_and_the_message_says_why(self):
+        fake_client = mock.Mock()
+        fake_client.models.generate_content.side_effect = Exception("400 API key not valid")
+        with mock.patch.object(appmod, "client", fake_client), \
+                mock.patch.object(appmod.time, "sleep") as fake_sleep:
+            answer = appmod.ask_gemini("hi")
+        self.assertEqual(fake_client.models.generate_content.call_count, 1)  # no retries
+        fake_sleep.assert_not_called()
+        self.assertTrue(answer.startswith(appmod.PART_UNAVAILABLE_MSG))
+        self.assertIn("API key was rejected", answer)
+
+    def test_the_whole_review_message_also_names_the_reason(self):
+        fake_client = mock.Mock()
+        fake_client.models.generate_content.side_effect = Exception("404 model not found")
+        with mock.patch.object(appmod, "client", fake_client):
+            answer = appmod.get_ai_review("diff")
+        self.assertTrue(answer.startswith(appmod.AI_UNAVAILABLE_MSG))
+        self.assertIn("model was not found", answer)
+
+
 class StartupCheck(unittest.TestCase):
     def test_missing_secret_stops_the_app_with_a_clear_message(self):
         with mock.patch.object(appmod, "WEBHOOK_SECRET", None):

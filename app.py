@@ -66,8 +66,9 @@ REVIEW_ACTIONS = {"opened", "reopened", "synchronize"}
 
 # Texts used when the AI could not answer. They are constants so process_pr_review can
 # tell a failed review from a real one (a failed review must not count as "done").
-AI_UNAVAILABLE_MSG = "The review could not be generated right now because the AI service is rate limited. Please open a new PR in a minute."
-PART_UNAVAILABLE_MSG = "Could not generate this part of the review (AI service rate limited)."
+# The real reason (for example "the Gemini API key was rejected") is added after them.
+AI_UNAVAILABLE_MSG = "The review could not be generated right now."
+PART_UNAVAILABLE_MSG = "Could not generate this part of the review."
 
 def already_reviewed(repo_name: str, pr_number: int, head_sha: str) -> bool:
     """True if a finished review of exactly this commit is saved in the database."""
@@ -131,22 +132,52 @@ def is_daily_quota_error(error: Exception) -> bool:
     return "perday" in text or "per day" in text or "daily" in text
 
 
+# Why the last AI call failed, in plain words. It is added to the failure message so the
+# PR comment and the logs say the true reason (a wrong key looks very different from a
+# busy service, and "rate limited" for everything sent us looking in the wrong place).
+_last_failure_reason = "unknown"
+
+
+def describe_ai_error(error: Exception) -> str:
+    text = str(error).lower()
+    if is_daily_quota_error(error):
+        return "the Gemini daily limit is used up"
+    if "api key" in text or "api_key" in text or "permission_denied" in text or text[:5] in ("401 ", "403 "):
+        return "the Gemini API key was rejected"
+    if "not found" in text or text[:5] == "404 ":
+        return "the Gemini model was not found"
+    if "429" in text or "resource_exhausted" in text or "too many requests" in text:
+        return "Gemini is busy (too many requests per minute)"
+    return "an unexpected error from Gemini"
+
+
+def is_permanent_error(reason: str) -> bool:
+    """A wrong key or a missing model will not fix itself, so retrying only wastes minutes."""
+    return reason in ("the Gemini API key was rejected", "the Gemini model was not found")
+
+
 def generate_with_retry(prompt: str):
-    """Ask Gemini, retrying short problems. Returns the text, or None if it failed."""
-    global _quota_blocked_until
+    """Ask Gemini, retrying short problems. Returns the text, or None if it failed
+    (the reason is then in _last_failure_reason)."""
+    global _quota_blocked_until, _last_failure_reason
     if time.time() < _quota_blocked_until:
         print("Gemini daily quota is used up: skipping the call (will try again later).")
+        _last_failure_reason = "the Gemini daily limit is used up"
         return None
     for attempt in range(3):
         try:
             wait_for_turn()
             return client.models.generate_content(model=MODEL_NAME, contents=prompt).text
         except Exception as e:
+            _last_failure_reason = describe_ai_error(e)
             if is_daily_quota_error(e):
                 _quota_blocked_until = time.time() + QUOTA_PAUSE_SECONDS
                 print(f"Gemini DAILY quota is used up, not retrying: {e}")
                 return None
-            print(f"Gemini error (try {attempt + 1}/3): {e}")
+            if is_permanent_error(_last_failure_reason):
+                print(f"Gemini error, {_last_failure_reason}, not retrying: {e}")
+                return None
+            print(f"Gemini error (try {attempt + 1}/3, {_last_failure_reason}): {e}")
             if attempt < 2:
                 time.sleep(40)
     return None
@@ -165,7 +196,7 @@ DIFF:
     text = generate_with_retry(prompt)
     if text is not None:
         return text
-    return AI_UNAVAILABLE_MSG
+    return f"{AI_UNAVAILABLE_MSG} Reason: {_last_failure_reason}."
 
 
 def save_review(repo_name, pr_number, head_sha, files_count, review_text):
@@ -213,7 +244,7 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
 
     def ask(prompt: str) -> str:
         text = ask_gemini(prompt)
-        if text == PART_UNAVAILABLE_MSG:
+        if text.startswith(PART_UNAVAILABLE_MSG):
             failed_calls.append(prompt)
         return text
 
@@ -226,7 +257,7 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
         print(f"Graph failed, falling back to single prompt: {e}")
         diff_text = "".join(f"File: {x['filename']}\n{shorten_patch(x['patch'], 8000)}\n\n" for x in files)
         review = get_ai_review(diff_text)
-        if review == AI_UNAVAILABLE_MSG:
+        if review.startswith(AI_UNAVAILABLE_MSG):
             failed_calls.append(diff_text)
 
     if files_count > 8:
@@ -247,7 +278,9 @@ def handle_job(job) -> None:
 
 def ask_gemini(prompt: str) -> str:
     text = generate_with_retry(prompt)
-    return text if text is not None else PART_UNAVAILABLE_MSG
+    if text is not None:
+        return text
+    return f"{PART_UNAVAILABLE_MSG} Reason: {_last_failure_reason}."
 
 
 @app.post("/webhook")
