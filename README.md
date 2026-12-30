@@ -1,5 +1,7 @@
 # AI Code Reviewer
 
+[![tests](https://github.com/goelaman1312-svg/ai-code-reviewer/actions/workflows/tests.yml/badge.svg)](https://github.com/goelaman1312-svg/ai-code-reviewer/actions/workflows/tests.yml)
+
 A GitHub App that automatically reviews pull requests using Gemini. When a PR is opened, it fetches the diff, generates a review, and posts it as a comment.
 
 ![Demo](demo.png)
