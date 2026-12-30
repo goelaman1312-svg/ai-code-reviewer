@@ -193,5 +193,51 @@ class ProcessReview(Base):
         self.assertNotIn((REPO, 7, SHA_1), appmod._in_progress)
 
 
+class StartupCheck(unittest.TestCase):
+    def test_missing_secret_stops_the_app_with_a_clear_message(self):
+        with mock.patch.object(appmod, "WEBHOOK_SECRET", None):
+            with self.assertRaises(RuntimeError) as ctx:
+                appmod.check_required_settings()
+        self.assertIn("WEBHOOK_SECRET", str(ctx.exception))
+
+    def test_all_settings_present_is_fine(self):
+        appmod.check_required_settings()  # must not raise
+
+
+class QuotaHandling(unittest.TestCase):
+    def setUp(self):
+        appmod._quota_blocked_until = 0.0
+
+    def tearDown(self):
+        appmod._quota_blocked_until = 0.0
+
+    def test_daily_quota_error_is_not_retried(self):
+        fake_model = mock.Mock()
+        fake_model.generate_content.side_effect = Exception(
+            "429 Quota exceeded: GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+        with mock.patch.object(appmod, "model", fake_model), \
+                mock.patch.object(appmod.time, "sleep") as fake_sleep:
+            self.assertIsNone(appmod.generate_with_retry("hi"))
+        self.assertEqual(fake_model.generate_content.call_count, 1)  # no retries
+        fake_sleep.assert_not_called()                              # no waiting
+
+    def test_after_daily_quota_later_calls_do_not_reach_gemini(self):
+        fake_model = mock.Mock()
+        fake_model.generate_content.side_effect = Exception("quota PerDay used up")
+        with mock.patch.object(appmod, "model", fake_model):
+            appmod.generate_with_retry("one")
+            appmod.generate_with_retry("two")
+        self.assertEqual(fake_model.generate_content.call_count, 1)
+
+    def test_per_minute_error_is_still_retried(self):
+        fake_model = mock.Mock()
+        ok = mock.Mock(text="fine")
+        fake_model.generate_content.side_effect = [Exception("429 too many requests per minute"), ok]
+        with mock.patch.object(appmod, "model", fake_model), \
+                mock.patch.object(appmod.time, "sleep"):
+            self.assertEqual(appmod.generate_with_retry("hi"), "fine")
+        self.assertEqual(fake_model.generate_content.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

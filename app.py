@@ -20,6 +20,25 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 
+
+def check_required_settings() -> None:
+    """Stop at startup, with a clear message, if a required setting is missing.
+    Without this the app starts fine and only crashes later, on the first webhook."""
+    required = {
+        "GITHUB_TOKEN": GITHUB_TOKEN,
+        "GEMINI_API_KEY": GEMINI_API_KEY,
+        "WEBHOOK_SECRET": WEBHOOK_SECRET,
+    }
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        raise RuntimeError(
+            "Missing required setting(s): " + ", ".join(missing)
+            + ". Add them to your .env file (or the environment) and start again."
+        )
+
+
+check_required_settings()
+
 auth = Auth.Token(GITHUB_TOKEN)
 gh = Github(auth=auth)
 
@@ -90,6 +109,40 @@ def verify_signature(body: bytes, signature_header: str) -> bool:
     return hmac.compare_digest(expected, signature_header)
 
 
+# Gemini's free tier has a limit per minute AND a limit per day.
+#   per minute: waiting a bit helps, so we retry.
+#   per day:    waiting a bit does NOT help (it resets only the next day), so we stop at once.
+# When the daily limit is hit we remember it for a while, so the other files of the same
+# review (and the next PRs) fail instantly instead of each one waiting 80 seconds.
+QUOTA_PAUSE_SECONDS = 3600
+_quota_blocked_until = 0.0
+
+
+def is_daily_quota_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return "perday" in text or "per day" in text or "daily" in text
+
+
+def generate_with_retry(prompt: str):
+    """Ask Gemini, retrying short problems. Returns the text, or None if it failed."""
+    global _quota_blocked_until
+    if time.time() < _quota_blocked_until:
+        print("Gemini daily quota is used up: skipping the call (will try again later).")
+        return None
+    for attempt in range(3):
+        try:
+            return model.generate_content(prompt).text
+        except Exception as e:
+            if is_daily_quota_error(e):
+                _quota_blocked_until = time.time() + QUOTA_PAUSE_SECONDS
+                print(f"Gemini DAILY quota is used up, not retrying: {e}")
+                return None
+            print(f"Gemini error (try {attempt + 1}/3): {e}")
+            if attempt < 2:
+                time.sleep(40)
+    return None
+
+
 def get_ai_review(diff_text: str) -> str:
     prompt = f"""You are a senior software engineer doing a code review.
 Review the following code diff.
@@ -100,14 +153,9 @@ Keep it concise and use bullet points. If there are no bugs, reply exactly: No i
 DIFF:
 {diff_text}
 """
-    for attempt in range(3):
-        try:
-            response = model.generate_content(prompt)
-            return response.text
-        except Exception as e:
-            print(f"Gemini error (try {attempt + 1}/3): {e}")
-            if attempt < 2:
-                time.sleep(40)
+    text = generate_with_retry(prompt)
+    if text is not None:
+        return text
     return AI_UNAVAILABLE_MSG
 
 
@@ -187,14 +235,8 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
 
 
 def ask_gemini(prompt: str) -> str:
-    for attempt in range(3):
-        try:
-            return model.generate_content(prompt).text
-        except Exception as e:
-            print(f"Gemini error (try {attempt + 1}/3): {e}")
-            if attempt < 2:
-                time.sleep(40)
-    return PART_UNAVAILABLE_MSG
+    text = generate_with_retry(prompt)
+    return text if text is not None else PART_UNAVAILABLE_MSG
 
 
 @app.post("/webhook")
