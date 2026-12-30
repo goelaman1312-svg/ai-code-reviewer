@@ -12,6 +12,7 @@ Job life cycle:   waiting --> running --> done
                      ^           |
                      +-- retry --+--> failed (after MAX_ATTEMPTS)
 """
+import logging
 import time
 from collections import namedtuple
 from datetime import datetime, timedelta
@@ -20,6 +21,8 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from db import SessionLocal, ReviewJob
+
+log = logging.getLogger(__name__)
 
 WAITING, RUNNING, DONE, FAILED = "waiting", "running", "done", "failed"
 
@@ -137,7 +140,7 @@ def run_one(handler) -> bool:
         handler(job)
         complete_job(job.id)
     except Exception as e:  # noqa: BLE001 - any crash means "try again later"
-        print(f"Job {job.id} ({job.repo_name} #{job.pr_number}) failed on try {job.attempts}: {e}")
+        log.error(f"Job {job.id} ({job.repo_name} #{job.pr_number}) failed on try {job.attempts}: {e}")
         fail_job(job.id, e, job.attempts)
     return True
 
@@ -151,9 +154,9 @@ def run_worker(handler, stop_event) -> None:
                 last_recovery = time.time()
                 recovered = requeue_stuck_jobs()
                 if recovered:
-                    print(f"Put {recovered} stuck job(s) back in the queue")
+                    log.warning(f"Put {recovered} stuck job(s) back in the queue")
             if not run_one(handler):
                 stop_event.wait(POLL_SECONDS)
         except Exception as e:  # noqa: BLE001 - e.g. the database is briefly down
-            print(f"Worker problem, will keep going: {e}")
+            log.exception("Worker problem, will keep going")
             stop_event.wait(POLL_SECONDS * 5)

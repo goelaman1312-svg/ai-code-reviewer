@@ -4,8 +4,11 @@ We ask Gemini to answer in JSON (a strict text format that code can read), then 
 the answer before trusting it: AI models sometimes break the format or invent line numbers.
 """
 import json
+import logging
 from dataclasses import dataclass
 from typing import Optional
+
+log = logging.getLogger(__name__)
 
 SEVERITIES = ("High", "Medium", "Low")
 
@@ -92,7 +95,7 @@ def ask_for_findings(ask_json, prompt: str, allowed_lines: dict) -> Optional[lis
         findings = parse_findings(text, allowed_lines)
         if findings is not None:
             return findings
-        print("The AI answer was not in the expected format.")
+        log.warning("The AI answer was not in the expected format.")
     return None
 
 

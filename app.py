@@ -10,7 +10,9 @@ import hashlib
 from google import genai
 import time
 import threading
+import logging
 import jobs
+from log_setup import setup_logging
 from sqlalchemy import func
 from review_graph import make_graph, BUG_RULES
 from chunking import shorten_patch
@@ -20,6 +22,8 @@ from findings import (
 )
 
 load_dotenv()
+setup_logging()
+log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app):
@@ -92,7 +96,7 @@ def already_reviewed(repo_name: str, pr_number: int, head_sha: str) -> bool:
             return found is not None
     except Exception as e:
         # If the database is down we would rather review twice than not at all.
-        print(f"Could not check review history, reviewing anyway: {e}")
+        log.warning(f"Could not check review history, reviewing anyway: {e}")
         return False
 
 
@@ -166,7 +170,7 @@ def generate_with_retry(prompt: str, config: dict = None):
     (the reason is then in _last_failure_reason)."""
     global _quota_blocked_until, _last_failure_reason
     if time.time() < _quota_blocked_until:
-        print("Gemini daily quota is used up: skipping the call (will try again later).")
+        log.warning("Gemini daily quota is used up: skipping the call (will try again later).")
         _last_failure_reason = "the Gemini daily limit is used up"
         return None
     for attempt in range(3):
@@ -177,12 +181,12 @@ def generate_with_retry(prompt: str, config: dict = None):
             _last_failure_reason = describe_ai_error(e)
             if is_daily_quota_error(e):
                 _quota_blocked_until = time.time() + QUOTA_PAUSE_SECONDS
-                print(f"Gemini DAILY quota is used up, not retrying: {e}")
+                log.error(f"Gemini DAILY quota is used up, not retrying: {e}")
                 return None
             if is_permanent_error(_last_failure_reason):
-                print(f"Gemini error, {_last_failure_reason}, not retrying: {e}")
+                log.error(f"Gemini error, {_last_failure_reason}, not retrying: {e}")
                 return None
-            print(f"Gemini error (try {attempt + 1}/3, {_last_failure_reason}): {e}")
+            log.warning(f"Gemini error (try {attempt + 1}/3, {_last_failure_reason}): {e}")
             if attempt < 2:
                 time.sleep(40)
     return None
@@ -218,9 +222,9 @@ def save_review(repo_name, pr_number, head_sha, files_count, review_text):
                 )
             )
             session.commit()
-        print("Review saved to database!")
+        log.info("Review saved to database!")
     except Exception as e:
-        print(f"Review posted, but saving to database failed: {e}")
+        log.error(f"Review posted, but saving to database failed: {e}")
 
 
 # GitHub limits how fast comments can be made, and a wall of comments is hard to read.
@@ -256,7 +260,7 @@ def post_review(repo, pr, head_sha: str, title: str, findings: list, notes: list
         if e.status != 422 or not comments:
             raise  # the job queue will retry
         # One line GitHub does not accept rejects the WHOLE review, so post everything on top.
-        print(f"GitHub rejected the line comments, posting them in the summary instead: {e}")
+        log.warning(f"GitHub rejected the line comments, posting them in the summary instead: {e}")
         pr.create_review(commit=commit, body=body(ordered), event="COMMENT", comments=[])
 
 
@@ -307,14 +311,14 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
             failed_calls.append(prompt)
             raise
 
-    print(f"Reviewing {len(files)} file(s) with LangGraph...")
+    log.info(f"Reviewing {len(files)} file(s) with LangGraph...")
     result = None  # stays None if the graph crashes
     try:
         graph = make_graph(ask, ask_json, pause_seconds=0, extra_rules=config.extra_rules)
         result = graph.invoke({"files": files, "findings": [], "summary": ""})
         review = result["summary"]  # the plain text version, saved in the database
     except Exception as e:
-        print(f"Graph failed, falling back to single prompt: {e}")
+        log.exception("Graph failed, falling back to single prompt")
         diff_text = "".join(f"File: {x['filename']}\n{shorten_patch(x['patch'], 8000)}\n\n" for x in files)
         review = get_ai_review(diff_text)
         if review.startswith(AI_UNAVAILABLE_MSG):
@@ -375,20 +379,20 @@ async def handle_webhook(request: Request):
     head_sha = payload["pull_request"]["head"]["sha"]  # the commit this event is about
 
     if already_reviewed(repo_name, pr_number, head_sha):
-        print(f"Skipping {repo_name} #{pr_number} ({action}): commit {head_sha[:7]} already reviewed")
+        log.info(f"Skipping {repo_name} #{pr_number} ({action}): commit {head_sha[:7]} already reviewed")
         return {"status": "skipped", "reason": "this commit was already reviewed"}
 
     try:
         queued = jobs.enqueue_job(repo_name, pr_number, head_sha)
     except Exception as e:
         # We cannot write the job down, so the review would be lost. Tell GitHub it failed.
-        print(f"Could not queue {repo_name} #{pr_number}: {e}")
+        log.error(f"Could not queue {repo_name} #{pr_number}: {e}")
         raise HTTPException(status_code=503, detail="Could not queue the review, try again")
     if not queued:
-        print(f"Skipping {repo_name} #{pr_number} ({action}): commit {head_sha[:7]} is already queued or running")
+        log.info(f"Skipping {repo_name} #{pr_number} ({action}): commit {head_sha[:7]} is already queued or running")
         return {"status": "skipped", "reason": "a review of this commit is already queued or running"}
 
-    print(f"Queued review of {repo_name} #{pr_number} ({action}), commit {head_sha[:7]}")
+    log.info(f"Queued review of {repo_name} #{pr_number} ({action}), commit {head_sha[:7]}")
     return {"status": "queued"}
 
 
