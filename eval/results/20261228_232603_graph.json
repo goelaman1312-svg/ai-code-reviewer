@@ -1,0 +1,632 @@
+{
+  "pipeline": "graph",
+  "model": "gemini-3.1-flash-lite",
+  "metrics": {
+    "recall": 1.0,
+    "bugs_found": 20,
+    "bugs_total": 20,
+    "precision": 0.9166666666666666,
+    "findings_matched": 22,
+    "findings_total": 24,
+    "false_positive_rate": 0.0,
+    "clean_flagged": 0,
+    "clean_total": 6,
+    "by_category": {
+      "concurrency": {
+        "found": 1,
+        "total": 1
+      },
+      "correctness": {
+        "found": 1,
+        "total": 1
+      },
+      "logic": {
+        "found": 5,
+        "total": 5
+      },
+      "reliability": {
+        "found": 4,
+        "total": 4
+      },
+      "security": {
+        "found": 9,
+        "total": 9
+      }
+    },
+    "by_severity": {
+      "high": {
+        "found": 15,
+        "total": 15
+      },
+      "medium": {
+        "found": 5,
+        "total": 5
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "case_01",
+      "file": "case_01_sql_injection.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_01-b1",
+          "anchor": "WHERE username = '{username}'",
+          "category": "security",
+          "severity": "high",
+          "title": "SQL injection",
+          "description": "The username is pasted into the SQL string with an f-string, so input like ' OR '1'='1 changes the query. Must use a parameterized query."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is unsafe for production due to a critical SQL injection vulnerability.\n\n### High Severity\n*   **SQL Injection Vulnerability:** The application uses f-string interpolation for SQL queries, allowing arbitrary command execution. This must be remediated immediately by switching to parameterized queries (e.g., using `?` or `%s` placeholders provided by the database driver).",
+      "bug_found": {
+        "case_01-b1": true
+      },
+      "findings": [
+        {
+          "text": "SQL injection vulnerability due to f-string interpolation in SQL queries.",
+          "matches_bug_id": "case_01-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_02",
+      "file": "case_02_off_by_one.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_02-b1",
+          "anchor": "range(len(prices) - 1)",
+          "category": "logic",
+          "severity": "high",
+          "title": "Off-by-one: last item skipped",
+          "description": "range(len(prices) - 1) stops one element early, so the last price is never added and the total is too low."
+        }
+      ],
+      "review": "**Overall Verdict:** The code contains a functional defect that prevents correct calculation of the list total.\n\n### High\n* **Off-by-one error:** The loop uses `range(len(prices) - 1)`, which prematurely terminates iteration and excludes the final element of the list, leading to an incorrect sum. This should be corrected to `for price in prices:` for both correctness and idiomatic clarity.",
+      "bug_found": {
+        "case_02-b1": true
+      },
+      "findings": [
+        {
+          "text": "The loop uses range(len(prices) - 1), which prematurely terminates iteration and excludes the final element of the list.",
+          "matches_bug_id": "case_02-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_03",
+      "file": "case_03_mutable_default.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_03-b1",
+          "anchor": "def add_tag(tag, tags=[]):",
+          "category": "logic",
+          "severity": "medium",
+          "title": "Mutable default argument",
+          "description": "The default list is created once and shared by every call, so tags from one post leak into the next. Should default to None and create a new list inside."
+        }
+      ],
+      "review": "**Overall Verdict:** The code contains a critical anti-pattern regarding mutable default arguments that will lead to unintended side effects.\n\n### High\n* **Mutable default argument:** In `case_03_mutable_default.py`, the `tags=[]` argument is evaluated at definition time. This causes all calls to `add_tag` that omit the argument to share the same list object, leading to data leakage across function calls. \n    * *Recommendation:* Change the default value to `None` and initialize the list inside the function (e.g., `tags = [] if tags is None else tags`).",
+      "bug_found": {
+        "case_03-b1": true
+      },
+      "findings": [
+        {
+          "text": "Mutable default argument in tags=[] causes data leakage across function calls.",
+          "matches_bug_id": "case_03-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_04",
+      "file": "case_04_hardcoded_secret.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_04-b1",
+          "anchor": "API_KEY = \"acme_live",
+          "category": "security",
+          "severity": "high",
+          "title": "Hardcoded API secret",
+          "description": "A live API key is written in the source code and will be committed to version control. Should be read from an environment variable or secret manager."
+        }
+      ],
+      "review": "**Overall Verdict:** The codebase contains a critical security vulnerability involving exposed credentials that must be addressed before deployment.\n\n### **High**\n*   **Hardcoded Secret:** The `API_KEY` is stored in plaintext within `case_04_hardcoded_secret.py`. This poses a significant security risk if the repository is compromised. Use environment variables or a dedicated secret management service (e.g., AWS Secrets Manager, HashiCorp Vault) to handle sensitive configuration.",
+      "bug_found": {
+        "case_04-b1": true
+      },
+      "findings": [
+        {
+          "text": "Hardcoded API_KEY in plaintext poses a security risk.",
+          "matches_bug_id": "case_04-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_05",
+      "file": "case_05_division_by_zero.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_05-b1",
+          "anchor": "return sum(scores) / len(scores)",
+          "category": "reliability",
+          "severity": "medium",
+          "title": "Division by zero on empty list",
+          "description": "The docstring says the list can be empty, but len(scores) == 0 raises ZeroDivisionError."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is functional but contains a critical runtime vulnerability that requires immediate remediation.\n\n### High Severity\n* **ZeroDivisionError**: The calculation does not account for empty input lists. Calling the function with an empty `scores` list will trigger a `ZeroDivisionError` and crash the application. Implement a check to validate that the list is non-empty before performing division.",
+      "bug_found": {
+        "case_05-b1": true
+      },
+      "findings": [
+        {
+          "text": "The code triggers a ZeroDivisionError when the input list is empty.",
+          "matches_bug_id": "case_05-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_06",
+      "file": "case_06_resource_leak.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_06-b1",
+          "anchor": "f = open(path)",
+          "category": "reliability",
+          "severity": "medium",
+          "title": "File handle leaked on error path",
+          "description": "When the file is empty the function raises before f.close() runs, and a failing read also skips it. Should use a 'with' block."
+        }
+      ],
+      "review": "**Overall Verdict:** The code contains a critical resource management flaw that requires immediate correction to prevent memory/file descriptor exhaustion.\n\n### High Severity\n* **Resource Leak:** The file descriptor remains open if a `ValueError` is raised during processing. The current manual `.close()` approach is fragile; the logic must be refactored to use a `with` statement (context manager) to ensure guaranteed closure regardless of exceptions.\n\n---\n*No Medium or Low severity issues identified.*",
+      "bug_found": {
+        "case_06-b1": true
+      },
+      "findings": [
+        {
+          "text": "The file descriptor remains open if a ValueError is raised, requiring a with statement.",
+          "matches_bug_id": "case_06-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_07",
+      "file": "case_07_path_traversal.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_07-b1",
+          "anchor": "os.path.join(UPLOAD_DIR, filename)",
+          "category": "security",
+          "severity": "high",
+          "title": "Path traversal",
+          "description": "filename is user controlled. '../../etc/passwd' or an absolute path escapes the upload directory (os.path.join discards the first part for absolute paths). The resolved path must be checked to stay inside UPLOAD_DIR."
+        }
+      ],
+      "review": "**Overall Verdict:** The provided code contains a critical security vulnerability that allows for arbitrary file access and must be remediated before deployment.\n\n### High\n* **Path Traversal Vulnerability:** The application is susceptible to directory traversal attacks. By using unsanitized user input in `os.path.join`, an attacker can escape the intended `UPLOAD_DIR` to read or overwrite arbitrary files on the system. \n    * *Recommendation:* Use `os.path.basename()` on the user-provided filename and validate the final path to ensure it remains within the intended directory boundary.",
+      "bug_found": {
+        "case_07-b1": true
+      },
+      "findings": [
+        {
+          "text": "Path traversal vulnerability allowing arbitrary file access via unsanitized user input in os.path.join.",
+          "matches_bug_id": "case_07-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_08",
+      "file": "case_08_race_condition.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_08-b1",
+          "anchor": "if self.balance >= amount:",
+          "category": "concurrency",
+          "severity": "high",
+          "title": "Check-then-act race condition",
+          "description": "Two threads can both pass the balance check before either subtracts, overdrawing the account. The check and the update need a lock."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is functionally broken due to a critical concurrency vulnerability that permits invalid account states.\n\n### High Severity\n*   **Race Condition (TOCTOU):** The `withdraw` method lacks thread safety. Concurrent calls bypass the balance check, leading to race conditions, potential negative balances, and data corruption. An explicit `threading.Lock` must be implemented to ensure the check-and-subtract operation is atomic.",
+      "bug_found": {
+        "case_08-b1": true
+      },
+      "findings": [
+        {
+          "text": "The withdraw method lacks thread safety due to a race condition (TOCTOU) where concurrent calls bypass the balance check.",
+          "matches_bug_id": "case_08-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_09",
+      "file": "case_09_is_vs_equals.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_09-b1",
+          "anchor": "is \"admin\"",
+          "category": "correctness",
+          "severity": "high",
+          "title": "'is' used to compare strings",
+          "description": "'is' tests object identity, not equality. A string loaded from JSON is not guaranteed to be the same object as the literal, so admins can be reported as non-admins. Must use ==."
+        }
+      ],
+      "review": "Overall Verdict: The codebase contains a critical logic error that risks non-deterministic behavior and should be corrected before production deployment.\n\n### High Severity\n* **Incorrect Equality Operator:** In `case_09_is_vs_equals.py`, the `is` operator is used to compare strings. This checks object identity rather than content; replace all instances with `==` to ensure reliable string comparison and avoid unexpected behavior due to Python's internal memory management.",
+      "bug_found": {
+        "case_09-b1": true
+      },
+      "findings": [
+        {
+          "text": "The 'is' operator is used to compare strings instead of '==', which checks object identity rather than content.",
+          "matches_bug_id": "case_09-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_10",
+      "file": "case_10_swallowed_exception.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_10-b1",
+          "anchor": "except Exception:",
+          "category": "reliability",
+          "severity": "high",
+          "title": "Exception swallowed, failure reported as success",
+          "description": "If gateway.charge fails the error is silently ignored and the function still returns status 'success', so the caller thinks the customer paid."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is unsafe for production use due to critical error handling flaws that mask transaction failures.\n\n### High Severity\n* **Silent Failure/False Success:** The `gateway.charge` operation swallows all exceptions and returns a hardcoded `{\"status\": \"success\"}`. This misleads the system into confirming transactions that have actually failed, potentially leading to significant financial or data integrity issues.\n\n### Medium Severity\n* **Inconsistent Application State:** Because the function fails to propagate or log errors, the application logic downstream will operate on the false assumption of success, likely causing cascading failures in order fulfillment or access control.\n\n### Low Severity\n* **Lack of Exception Handling:** The current implementation lacks granular error handling or logging, making it impossible to debug or trace failed gateway interactions.",
+      "bug_found": {
+        "case_10-b1": true
+      },
+      "findings": [
+        {
+          "text": "The gateway.charge operation swallows all exceptions and returns a hardcoded success status, misleading the system into confirming failed transactions.",
+          "matches_bug_id": "case_10-b1"
+        },
+        {
+          "text": "The function fails to propagate or log errors, causing downstream logic to operate on false assumptions.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "The implementation lacks granular error handling or logging, making it impossible to debug failed interactions.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_11",
+      "file": "case_11_none_dereference.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_11-b1",
+          "anchor": "profile.get(\"address\").get(\"city\")",
+          "category": "reliability",
+          "severity": "medium",
+          "title": "None dereference on optional key",
+          "description": "profile.get('address') returns None when the key is missing, so the next .get raises AttributeError. The same applies if 'city' is missing and .strip() is called on None."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is functional but contains critical flaws related to missing dictionary keys that will trigger runtime crashes.\n\n### High Severity\n* **Potential `AttributeError` (NoneType Dereference):** Chained dictionary lookups (`profile.get(\"address\").get(\"city\")`) will crash if \"address\" is missing or `None`, as the code attempts to call `.get()` on a `None` object.\n\n### Medium Severity\n* **Potential `AttributeError` (NoneType Dereference):** Calling `.strip()` on the result of `get(\"city\")` will crash if the \"city\" key is absent, as `.get()` returns `None` by default.\n\n### Low Severity\n* **Defensive Coding:** The data access pattern assumes a rigid structure; implementing safe navigation or providing default values (e.g., `get(\"city\", \"\")`) is recommended to ensure stability.",
+      "bug_found": {
+        "case_11-b1": true
+      },
+      "findings": [
+        {
+          "text": "Chained dictionary lookups will crash if address is missing or None.",
+          "matches_bug_id": "case_11-b1"
+        },
+        {
+          "text": "Calling .strip() on the result of get('city') will crash if the city key is absent.",
+          "matches_bug_id": "case_11-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_12",
+      "file": "case_12_weak_password_hash.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_12-b1",
+          "anchor": "hashlib.md5(",
+          "category": "security",
+          "severity": "high",
+          "title": "Weak, unsalted password hash",
+          "description": "MD5 is fast and broken, and there is no salt, so stored passwords can be cracked with rainbow tables or brute force. Use bcrypt, scrypt or argon2."
+        }
+      ],
+      "review": "**Overall Verdict:** The implementation is critically insecure due to the use of a broken cryptographic algorithm and the lack of salting.\n\n### High\n*   **Use of Weak Cryptographic Algorithm:** MD5 is cryptographically compromised and unsuitable for password storage. It must be replaced with a modern, password-hardened algorithm like `argon2id`, `bcrypt`, or `scrypt`.\n*   **Missing Salt:** The absence of a unique, per-user salt makes the stored hashes vulnerable to rainbow table attacks and credential matching. Implementing a unique salt is mandatory to ensure security.",
+      "bug_found": {
+        "case_12-b1": true
+      },
+      "findings": [
+        {
+          "text": "Use of MD5 is cryptographically compromised and unsuitable for password storage.",
+          "matches_bug_id": "case_12-b1"
+        },
+        {
+          "text": "Absence of a unique, per-user salt makes the stored hashes vulnerable to rainbow table attacks.",
+          "matches_bug_id": "case_12-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_13",
+      "file": "case_13_command_injection.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_13-b1",
+          "anchor": "shell=True",
+          "category": "security",
+          "severity": "high",
+          "title": "OS command injection",
+          "description": "User input is placed in a shell command string, so a host like '8.8.8.8; rm -rf /' runs extra commands. Pass an argument list without shell=True and validate the host."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is critically insecure due to a high-risk command injection vulnerability that requires immediate remediation.\n\n### High Severity\n*   **Command Injection Vulnerability:** The application is vulnerable to arbitrary command execution via the `host` parameter. Using `shell=True` with unsanitized user input allows attackers to escape the intended command context and execute malicious system operations.\n\n### Medium Severity\n*   *None identified.*\n\n### Low Severity\n*   *None identified.*\n\n**Recommendation:** Remove `shell=True` from the `subprocess` call and refactor the command to use a list of arguments (e.g., `subprocess.run([\"ping\", \"-c\", \"1\", host])`). This ensures the input is treated as a literal argument rather than a shell command string.",
+      "bug_found": {
+        "case_13-b1": true
+      },
+      "findings": [
+        {
+          "text": "The application is vulnerable to arbitrary command execution via the host parameter due to shell=True.",
+          "matches_bug_id": "case_13-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_14",
+      "file": "case_14_leap_year.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_14-b1",
+          "anchor": "year % 4 == 0 and year % 100 != 0",
+          "category": "logic",
+          "severity": "medium",
+          "title": "Missing 400-year rule",
+          "description": "Years divisible by 400 (such as 2000) are leap years, but this returns False for them."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is functionally incorrect for Gregorian calendar leap year calculations and requires an immediate logic update.\n\n### **High**\n* **Logic Error:** The leap year calculation is incomplete. The current implementation fails to identify years divisible by 400 (e.g., 2000) as leap years.\n    * **Fix:** Update the return condition to `(year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)`.",
+      "bug_found": {
+        "case_14-b1": true
+      },
+      "findings": [
+        {
+          "text": "The leap year calculation is incomplete and fails to identify years divisible by 400 as leap years.",
+          "matches_bug_id": "case_14-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_15",
+      "file": "case_15_modify_while_iterating.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_15-b1",
+          "anchor": "sessions.remove(session)",
+          "category": "logic",
+          "severity": "high",
+          "title": "List modified while iterating",
+          "description": "Removing an item shifts the following items left, so the loop skips the next element and some expired sessions are not removed. Build a new list instead."
+        }
+      ],
+      "review": "**Overall Verdict:** The code contains a critical bug that causes incorrect logic and potential runtime errors due to mutation during iteration.\n\n### High Severity\n*   **Logic Error (Iteration Mutation):** Modifying the `sessions` list while iterating over it causes the loop to skip adjacent elements after a removal. This results in failing to process all expired sessions correctly. \n\n### Recommended Fix\n*   Instead of modifying the original list in-place, create a new list containing only the desired sessions using a list comprehension:\n    `sessions = [s for s in sessions if not s.is_expired()]` \n*   Alternatively, iterate over a shallow copy of the list: `for session in sessions[:]`.",
+      "bug_found": {
+        "case_15-b1": true
+      },
+      "findings": [
+        {
+          "text": "Modifying the sessions list while iterating over it causes the loop to skip adjacent elements after a removal.",
+          "matches_bug_id": "case_15-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_16",
+      "file": "case_16_unsafe_deserialization.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_16-b1",
+          "anchor": "pickle.loads(raw)",
+          "category": "security",
+          "severity": "high",
+          "title": "Unsafe deserialization (remote code execution)",
+          "description": "pickle.loads on data from a cookie lets an attacker run arbitrary code. Use a safe format such as JSON, and sign the cookie."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is critically insecure and requires immediate remediation to prevent Remote Code Execution (RCE).\n\n### High Severity\n* **Arbitrary Code Execution via `pickle`:** The application uses `pickle.loads()` to deserialize user-provided cookie data. This is a critical security vulnerability that allows an attacker to execute arbitrary code on the server.\n    * **Recommendation:** Replace `pickle` with `json` or another safe, data-only serialization format immediately. Never deserialize untrusted input using `pickle`.",
+      "bug_found": {
+        "case_16-b1": true
+      },
+      "findings": [
+        {
+          "text": "Arbitrary Code Execution via pickle.loads() on user-provided cookie data.",
+          "matches_bug_id": "case_16-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_17",
+      "file": "case_17_wrong_discount_math.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_17-b1",
+          "anchor": "return price - price * percent",
+          "category": "logic",
+          "severity": "high",
+          "title": "Percent not divided by 100",
+          "description": "With percent=20 the code computes 100 - 100*20 = -1900 instead of 80. It must use price * percent / 100."
+        }
+      ],
+      "review": "**Overall Verdict:** The code contains a critical logic error that results in incorrect financial calculations.\n\n### High Severity\n* **Logic Error (Incorrect Discount Calculation):** The formula `price - price * percent` incorrectly treats the input percentage as a direct multiplier. For any discount value > 1, this returns a large negative number instead of the intended discounted price. The logic must be updated to account for the percentage base (e.g., `price * (1 - percent / 100)`).",
+      "bug_found": {
+        "case_17-b1": true
+      },
+      "findings": [
+        {
+          "text": "The discount calculation formula is incorrect because it treats the percentage as a direct multiplier instead of dividing by 100.",
+          "matches_bug_id": "case_17-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_18",
+      "file": "case_18_register_user_two_bugs.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_18-b1",
+          "anchor": "VALUES ('{username}'",
+          "category": "security",
+          "severity": "high",
+          "title": "SQL injection in INSERT",
+          "description": "username from the sign-up form is inserted into the SQL string with an f-string. Use placeholders."
+        },
+        {
+          "id": "case_18-b2",
+          "anchor": "hashlib.sha1(",
+          "category": "security",
+          "severity": "high",
+          "title": "Weak, unsalted password hash",
+          "description": "SHA-1 is a fast hash with no salt, which is unsuitable for passwords. Use bcrypt, scrypt or argon2."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is critically insecure and unsuitable for production use due to severe vulnerabilities in data handling and authentication security.\n\n### High\n*   **SQL Injection:** The use of f-strings for SQL queries allows attackers to manipulate database commands, leading to potential unauthorized data access, modification, or deletion. Use parameterized queries (prepared statements) instead.\n\n### Medium\n*   **Weak Hashing Algorithm:** SHA-1 is cryptographically obsolete and vulnerable to collision attacks. Passwords must be hashed using a modern, slow, and salted algorithm such as **Argon2id** or **bcrypt** to prevent credential recovery.",
+      "bug_found": {
+        "case_18-b1": true,
+        "case_18-b2": true
+      },
+      "findings": [
+        {
+          "text": "SQL Injection via f-string usage in database queries.",
+          "matches_bug_id": "case_18-b1"
+        },
+        {
+          "text": "Use of weak, obsolete SHA-1 hashing algorithm for passwords.",
+          "matches_bug_id": "case_18-b2"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_19",
+      "file": "case_19_insecure_random_token.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_19-b1",
+          "anchor": "random.choice(",
+          "category": "security",
+          "severity": "high",
+          "title": "Predictable random generator for a secret token",
+          "description": "The 'random' module is not cryptographically secure, so reset tokens can be predicted. Use the 'secrets' module."
+        }
+      ],
+      "review": "**Overall Verdict:** The code contains a critical security vulnerability due to the use of a non-cryptographic random number generator.\n\n### High Severity\n* **Insecure Token Generation:** The application utilizes the `random` module for generating security-sensitive tokens. Because `random` is a pseudo-random number generator (PRNG) and is predictable, tokens can be guessed by an attacker. \n    * **Recommendation:** Replace `random` with the `secrets` module, which is designed for cryptographically strong random number generation.",
+      "bug_found": {
+        "case_19-b1": true
+      },
+      "findings": [
+        {
+          "text": "The use of the 'random' module for generating security-sensitive tokens is insecure and predictable.",
+          "matches_bug_id": "case_19-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_20",
+      "file": "case_20_clean_parameterized_query.py",
+      "label": "clean",
+      "bugs": [],
+      "review": "**Overall Verdict:** The code is clean, secure, and follows best practices for parameterized queries.\n\n### **High Severity**\n*   None.\n\n### **Medium Severity**\n*   None.\n\n### **Low Severity**\n*   None.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    },
+    {
+      "id": "case_21",
+      "file": "case_21_clean_safe_upload_read.py",
+      "label": "clean",
+      "bugs": [],
+      "review": "Overall verdict: The implementation is clean, secure, and adheres to best practices.\n\n### High Severity\n* None.\n\n### Medium Severity\n* None.\n\n### Low Severity\n* None.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    },
+    {
+      "id": "case_22",
+      "file": "case_22_clean_guarded_average.py",
+      "label": "clean",
+      "bugs": [],
+      "review": "**Overall Verdict:** The code is clean and adheres to best practices with no identified issues.\n\n### High Severity\n*   None.\n\n### Medium Severity\n*   None.\n\n### Low Severity\n*   None.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    },
+    {
+      "id": "case_23",
+      "file": "case_23_clean_binary_search.py",
+      "label": "clean",
+      "bugs": [],
+      "review": "Overall verdict: The submitted code is clean and follows best practices.\n\n### High\n*   None.\n\n### Medium\n*   None.\n\n### Low\n*   None.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    },
+    {
+      "id": "case_24",
+      "file": "case_24_clean_secure_helpers.py",
+      "label": "clean",
+      "bugs": [],
+      "review": "**Overall Verdict:** The codebase is well-structured and follows secure coding practices, requiring no modifications.\n\n### High Severity\n*   None.\n\n### Medium Severity\n*   None.\n\n### Low Severity\n*   None.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    },
+    {
+      "id": "case_25",
+      "file": "case_25_clean_list_helpers.py",
+      "label": "clean",
+      "bugs": [],
+      "review": "**Overall Verdict:** The codebase is clean and implementation-ready, as no issues were identified in the provided file.\n\n**High Severity**\n* None.\n\n**Medium Severity**\n* None.\n\n**Low Severity**\n* None.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    }
+  ]
+}

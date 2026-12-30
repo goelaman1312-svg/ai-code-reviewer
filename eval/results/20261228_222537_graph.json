@@ -1,0 +1,55 @@
+{
+  "pipeline": "graph",
+  "model": "gemini-3.1-flash-lite",
+  "metrics": {
+    "recall": 1.0,
+    "bugs_found": 1,
+    "bugs_total": 1,
+    "precision": 1.0,
+    "findings_matched": 1,
+    "findings_total": 1,
+    "false_positive_rate": null,
+    "clean_flagged": 0,
+    "clean_total": 0,
+    "by_category": {
+      "security": {
+        "found": 1,
+        "total": 1
+      }
+    },
+    "by_severity": {
+      "high": {
+        "found": 1,
+        "total": 1
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "case_01",
+      "file": "case_01_sql_injection.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_01-b1",
+          "anchor": "WHERE username = '{username}'",
+          "category": "security",
+          "severity": "high",
+          "title": "SQL injection",
+          "description": "The username is pasted into the SQL string with an f-string, so input like ' OR '1'='1 changes the query. Must use a parameterized query."
+        }
+      ],
+      "review": "**Overall Verdict:** The code is unsafe for production due to a critical SQL injection vulnerability.\n\n### High Severity\n* **SQL Injection Vulnerability:** The application is directly embedding user input into SQL queries using f-strings. This allows for unauthorized data access and authentication bypass. **Action:** Refactor all database queries to use parameterized queries (prepared statements).\n\n### Medium Severity\n* *None*\n\n### Low Severity\n* *None*",
+      "bug_found": {
+        "case_01-b1": true
+      },
+      "findings": [
+        {
+          "text": "SQL injection vulnerability due to embedding user input into SQL queries using f-strings.",
+          "matches_bug_id": "case_01-b1"
+        }
+      ],
+      "error": null
+    }
+  ]
+}

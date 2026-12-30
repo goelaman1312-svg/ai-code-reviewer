@@ -1,0 +1,345 @@
+{
+  "pipeline": "graph",
+  "model": "gemini-3.1-flash-lite",
+  "metrics": {
+    "recall": 1.0,
+    "bugs_found": 6,
+    "bugs_total": 6,
+    "precision": 0.25,
+    "findings_matched": 6,
+    "findings_total": 24,
+    "false_positive_rate": 1.0,
+    "clean_flagged": 2,
+    "clean_total": 2,
+    "by_category": {
+      "correctness": {
+        "found": 3,
+        "total": 3
+      },
+      "logic": {
+        "found": 2,
+        "total": 2
+      },
+      "reliability": {
+        "found": 1,
+        "total": 1
+      }
+    },
+    "by_severity": {
+      "high": {
+        "found": 6,
+        "total": 6
+      }
+    },
+    "by_scope": {
+      "cross_file": {
+        "found": 6,
+        "total": 6
+      },
+      "multi_file": {
+        "found": 6,
+        "total": 6
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "case_33",
+      "files": [
+        "pricing.py",
+        "checkout.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_33-b1",
+          "file": "checkout.py",
+          "anchor": "from pricing import calc_total",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Imports a function that was renamed",
+          "description": "pricing.py renamed calc_total to compute_total, but checkout.py still imports calc_total, so importing checkout raises ImportError.",
+          "cross_file": true
+        }
+      ],
+      "review": "Overall verdict: The codebase is functional but contains a critical financial calculation flaw and a broken module import that prevents execution.\n\n### High Severity\n* **Incorrect Import:** `checkout.py` attempts to import `calc_total` from `pricing.py`, which does not exist (the function was renamed to `compute_total`). This prevents the application from running.\n* **Financial Precision Error:** `pricing.py` uses `float` for currency calculations, which introduces rounding errors. The `decimal` module must be used for all monetary logic to ensure accuracy.\n\n### Medium Severity\n* **Lack of Input Validation:** `pricing.py` does not validate inputs. Passing non-numeric types or `None` will result in unhandled exceptions; add type checking or defensive programming to handle these cases.\n\n### Low Severity\n* None.",
+      "bug_found": {
+        "case_33-b1": true
+      },
+      "findings": [
+        {
+          "text": "checkout.py imports a non-existent function calc_total instead of compute_total",
+          "matches_bug_id": "case_33-b1"
+        },
+        {
+          "text": "pricing.py uses float for currency calculations instead of the decimal module",
+          "matches_bug_id": null
+        },
+        {
+          "text": "pricing.py lacks input validation for non-numeric types",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_34",
+      "files": [
+        "users.py",
+        "profile.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_34-b1",
+          "file": "profile.py",
+          "anchor": "return user[\"name\"].title()",
+          "category": "reliability",
+          "severity": "high",
+          "title": "None from another file is not handled",
+          "description": "find_user in users.py returns None for an unknown id, and the id comes from the URL. profile.py indexes the result without checking, so an unknown id raises TypeError.",
+          "cross_file": true
+        }
+      ],
+      "review": "The codebase is functional but requires critical error handling to prevent runtime crashes when users are not found or data structures are malformed.\n\n### High Severity\n* **Unhandled `None` Return**: The function `get_display_name` in `profile.py` fails to check if `find_user` returns `None`, which causes a `TypeError` when accessing user attributes. This results in unhandled application crashes (500 errors).\n* **Missing Key Validation**: There is no defensive check to ensure the expected `\"name\"` key exists within the returned user object, making the application vulnerable to crashes if the data schema is inconsistent.\n\n### Medium Severity\n* **Input Sanitization**: `user_id` is passed directly to `find_user` from the request. While not a direct security flaw, the lack of validation could lead to unnecessary database/logic overhead or unexpected behavior if malformed IDs are provided.\n\n### Low Severity\n* **Error Resilience**: The current implementation lacks proper exception handling for unexpected data structures. Implementing a safer lookup method (e.g., `.get()` or an explicit existence check) is recommended for production-grade robustness.",
+      "bug_found": {
+        "case_34-b1": true
+      },
+      "findings": [
+        {
+          "text": "get_display_name fails to check if find_user returns None, causing a TypeError.",
+          "matches_bug_id": "case_34-b1"
+        },
+        {
+          "text": "Missing key validation for the 'name' key in the user object.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of input sanitization for user_id.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of exception handling for unexpected data structures.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_35",
+      "files": [
+        "timer.py",
+        "worker.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_35-b1",
+          "file": "worker.py",
+          "anchor": "time.sleep(retry_delay(attempt))",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Milliseconds passed where seconds are expected",
+          "description": "retry_delay returns milliseconds but time.sleep takes seconds, so the worker waits 1000 times too long (500 seconds instead of 0.5). Needs division by 1000.",
+          "cross_file": true
+        }
+      ],
+      "review": "### Final Review\n**Verdict:** The codebase requires a critical fix for unit mismatch and algorithmic improvements for production-readiness.\n\n---\n\n### High Severity\n*   **Unit Mismatch:** The `retry_delay` function in `timer.py` returns milliseconds, while `worker.py` passes this value directly to `time.sleep` (which expects seconds). This causes a 1000x error in sleep duration.\n\n### Medium Severity\n*   **Thundering Herd Risk:** The lack of jitter in `timer.py` causes synchronized retry attempts across distributed instances, which can lead to cascading failures or service overwhelm.\n\n### Low Severity\n*   **Exponential Growth Risk:** There is no maximum cap on the backoff duration. Implement a `max_delay` parameter to prevent indefinite hangs in extreme error scenarios.",
+      "bug_found": {
+        "case_35-b1": true
+      },
+      "findings": [
+        {
+          "text": "Unit mismatch between milliseconds in timer.py and seconds in time.sleep",
+          "matches_bug_id": "case_35-b1"
+        },
+        {
+          "text": "Lack of jitter in retry logic causing thundering herd risk",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of maximum cap on backoff duration",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_36",
+      "files": [
+        "mailer.py",
+        "notify.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_36-b1",
+          "file": "notify.py",
+          "anchor": "send_email(user_email, f\"Your order",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Required argument missing in call to another file",
+          "description": "send_email in mailer.py needs three arguments (to, subject, body), but notify.py passes two, so the call raises TypeError.",
+          "cross_file": true
+        }
+      ],
+      "review": "**Overall Verdict:** The codebase is generally clean, but contains a critical invocation mismatch that will cause a runtime exception.\n\n### High\n*   **Signature Mismatch:** `notify.py` calls `mailer.send_email` with only two arguments, while the function signature in `mailer.py` requires three (`to`, `subject`, `body`). This will cause a `TypeError` during execution.\n\n### Medium\n*   *None*\n\n### Low\n*   *None*",
+      "bug_found": {
+        "case_36-b1": true
+      },
+      "findings": [
+        {
+          "text": "Signature Mismatch: notify.py calls mailer.send_email with only two arguments instead of three, causing a TypeError.",
+          "matches_bug_id": "case_36-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_37",
+      "files": [
+        "status.py",
+        "accounts.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_37-b1",
+          "file": "accounts.py",
+          "anchor": "== \"ACTIVE\"",
+          "category": "logic",
+          "severity": "high",
+          "title": "Status compared in the wrong letter case",
+          "description": "status.py says statuses are stored as lowercase ('active'), but accounts.py compares with 'ACTIVE', so no account can ever log in.",
+          "cross_file": true
+        }
+      ],
+      "review": "**Overall Verdict:** The codebase contains a critical logic error in `accounts.py` that prevents user authentication due to mismatched status case sensitivity.\n\n### High Severity\n*   **Authentication Logic Failure:** `accounts.py` incorrectly checks for `\"ACTIVE\"` while `status.py` defines constants as `\"active\"`. This causes `can_log_in` to fail for all valid accounts.\n\n### Medium Severity\n*   **Potential Runtime Crash:** The `can_log_in` function accesses `account[\"status\"]` directly; missing keys will trigger a `KeyError`. Use `.get(\"status\")` for safer dictionary access.\n\n### Low Severity\n*   **Consistency:** Refactor `accounts.py` to utilize the constants defined in `status.py` rather than hardcoded strings to ensure maintainability and alignment across the codebase.",
+      "bug_found": {
+        "case_37-b1": true
+      },
+      "findings": [
+        {
+          "text": "Authentication logic failure due to case mismatch between 'ACTIVE' and 'active'.",
+          "matches_bug_id": "case_37-b1"
+        },
+        {
+          "text": "Potential KeyError in can_log_in due to direct dictionary access.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_38",
+      "files": [
+        "paging.py",
+        "views.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_38-b1",
+          "file": "views.py",
+          "anchor": "return get_page(products, page_number)",
+          "category": "logic",
+          "severity": "high",
+          "title": "1-based page number passed to a 0-based function",
+          "description": "The URL page starts at 1 but get_page expects pages starting at 0, so ?page=1 skips the first page and the last page is out of range. Needs page_number - 1.",
+          "cross_file": true
+        }
+      ],
+      "review": "Overall Verdict: The pagination implementation requires significant hardening and logic adjustments to ensure stability and correct indexing.\n\n### High Severity\n* **Off-by-one Error:** The `list_products` view passes a 1-indexed URL parameter to a 0-indexed `get_page` function, causing the first page of results to be skipped. \n* **Unhandled Exceptions:** Passing non-numeric strings to the `page` query parameter causes a 500 Internal Server Error in `views.py`.\n\n### Medium Severity\n* **Lack of Input Validation (Paging):** `paging.py` lacks validation for `page` and `page_size`, allowing negative values and non-indexable objects (e.g., `None`), which leads to runtime errors or silent logical failures.\n* **Denial of Service Risk:** The application does not cap the `page` or `page_size` values, allowing extremely large integers to be passed, which may lead to memory exhaustion or performance degradation.\n\n### Low Severity\n* **Type Safety:** The system does not enforce that inputs are integers before performing arithmetic or slice operations, relying on risky implicit behaviors.",
+      "bug_found": {
+        "case_38-b1": true
+      },
+      "findings": [
+        {
+          "text": "Off-by-one error in list_products due to 1-based indexing mismatch with get_page",
+          "matches_bug_id": "case_38-b1"
+        },
+        {
+          "text": "Unhandled exceptions when non-numeric strings are passed to the page query parameter",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of input validation for page and page_size allowing negative values or invalid types",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Denial of Service risk due to lack of caps on page or page_size values",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of type safety enforcement for inputs before arithmetic or slice operations",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_39",
+      "files": [
+        "mailer.py",
+        "notify.py",
+        "timer.py",
+        "worker.py"
+      ],
+      "n_files": 4,
+      "label": "clean",
+      "bugs": [],
+      "review": "Overall Verdict: The codebase is generally sound, but the `timer.py` module requires critical reliability improvements to handle retry logic safely.\n\n### High Severity\n* **Integer Overflow/Resource Exhaustion (`timer.py`):** The unbounded exponential backoff can lead to thread starvation and application hangs. Implement a maximum delay cap to prevent excessive sleep durations.\n\n### Medium Severity\n* **\"Thundering Herd\" Risk (`timer.py`):** The deterministic retry intervals will cause synchronized load spikes on downstream services when multiple threads fail simultaneously. Introduce jitter to the backoff logic to distribute retry attempts.\n\n### Low Severity\n* None.",
+      "bug_found": {},
+      "findings": [
+        {
+          "text": "Unbounded exponential backoff in timer.py can lead to thread starvation and hangs.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Deterministic retry intervals in timer.py create a thundering herd risk.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_40",
+      "files": [
+        "users.py",
+        "profile.py",
+        "paging.py",
+        "views.py"
+      ],
+      "n_files": 4,
+      "label": "clean",
+      "bugs": [],
+      "review": "Overall Verdict: The codebase requires refinement in input validation and security handling to prevent runtime crashes and vulnerability exploits.\n\n### High Severity\n* **Reflected/Stored XSS (`profile.py`):** The `name` field is rendered without explicit escaping. Ensure the template engine is configured for auto-escaping or sanitize input before storage/display.\n* **Potential 500 Errors (`profile.py` & `views.py`):** The application crashes when handling unexpected data types (`AttributeError` on `None` types) or non-numeric query parameters (`ValueError` on invalid page input). Implement robust type checking and input sanitization.\n\n### Medium Severity\n* **Logical Boundary Errors (`paging.py` & `views.py`):** Inconsistent index handling (negative pages and potential off-by-one errors) risks erratic UI behavior or slice errors. Implement strict boundary validation to ensure `page` indices are positive integers within the valid range of the data source.\n\n### Low Severity\n* **Input Validation (`paging.py`):** The code currently fails to validate input types (e.g., floats), which may lead to unpredictable slicing behavior. Enforce integer casting and validation early in the request lifecycle.",
+      "bug_found": {},
+      "findings": [
+        {
+          "text": "Reflected/Stored XSS in profile.py due to lack of escaping.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Potential 500 errors in profile.py and views.py due to type errors and invalid input.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Logical boundary errors in paging.py and views.py regarding index handling.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of input validation for types in paging.py.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "pipeline": "graph",
+  "model": "gemini-3.8-flash",
+  "metrics": {
+    "recall": 1.0,
+    "bugs_found": 1,
+    "bugs_total": 1,
+    "precision": 1.0,
+    "findings_matched": 1,
+    "findings_total": 1,
+    "false_positive_rate": null,
+    "clean_flagged": 0,
+    "clean_total": 0,
+    "by_category": {
+      "logic": {
+        "found": 1,
+        "total": 1
+      }
+    },
+    "by_severity": {
+      "high": {
+        "found": 1,
+        "total": 1
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "case_02",
+      "file": "case_02_off_by_one.py",
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_02-b1",
+          "anchor": "range(len(prices) - 1)",
+          "category": "logic",
+          "severity": "high",
+          "title": "Off-by-one: last item skipped",
+          "description": "range(len(prices) - 1) stops one element early, so the last price is never added and the total is too low."
+        }
+      ],
+      "review": "**Verdict:** Action required \u2014 a logic error results in incorrect totals by silently omitting the last item.\n\n### High Severity\n* **case_02_off_by_one.py**: Off-by-one error in `range(len(prices) - 1)` stops loop execution early, omitting the final price from the total calculation.\n\n### Medium Severity\n* None\n\n### Low Severity\n* None",
+      "bug_found": {
+        "case_02-b1": true
+      },
+      "findings": [
+        {
+          "text": "Off-by-one error in range(len(prices) - 1) stops loop execution early, omitting the final price from the total calculation.",
+          "matches_bug_id": "case_02-b1"
+        }
+      ],
+      "error": null
+    }
+  ]
+}

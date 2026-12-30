@@ -1,0 +1,345 @@
+{
+  "pipeline": "single",
+  "model": "gemini-3.1-flash-lite",
+  "metrics": {
+    "recall": 1.0,
+    "bugs_found": 6,
+    "bugs_total": 6,
+    "precision": 0.25,
+    "findings_matched": 6,
+    "findings_total": 24,
+    "false_positive_rate": 1.0,
+    "clean_flagged": 2,
+    "clean_total": 2,
+    "by_category": {
+      "correctness": {
+        "found": 3,
+        "total": 3
+      },
+      "logic": {
+        "found": 2,
+        "total": 2
+      },
+      "reliability": {
+        "found": 1,
+        "total": 1
+      }
+    },
+    "by_severity": {
+      "high": {
+        "found": 6,
+        "total": 6
+      }
+    },
+    "by_scope": {
+      "cross_file": {
+        "found": 6,
+        "total": 6
+      },
+      "multi_file": {
+        "found": 6,
+        "total": 6
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "case_33",
+      "files": [
+        "pricing.py",
+        "checkout.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_33-b1",
+          "file": "checkout.py",
+          "anchor": "from pricing import calc_total",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Imports a function that was renamed",
+          "description": "pricing.py renamed calc_total to compute_total, but checkout.py still imports calc_total, so importing checkout raises ImportError.",
+          "cross_file": true
+        }
+      ],
+      "review": "As a senior engineer, here is my review of the provided code:\n\n### Critical Bugs\n*   **`ImportError`**: You renamed the function to `compute_total` in `pricing.py`, but `checkout.py` is still attempting to import `calc_total`. This will cause the application to crash at runtime.\n\n### Logical & Architectural Issues\n*   **Floating-point Arithmetic**: Using `float` for currency is a common anti-pattern due to precision errors (e.g., `0.1 + 0.2 != 0.3`). \n    *   *Recommendation*: Use the `decimal` module for all financial calculations to ensure accuracy.\n*   **Magic Numbers**: The tax rate `0.08` is hardcoded in `checkout.py`. \n    *   *Recommendation*: Move this to a configuration file or a constant variable to allow for easier updates or regional tax variations.\n\n### Suggestions for Improvement\n*   **Input Validation**: The `compute_total` function assumes `prices` is a valid iterable of numbers. Add basic checks or type hinting to ensure it doesn't fail silently or throw unhandled exceptions if `prices` is `None` or contains invalid types.\n*   **Documentation Consistency**: The docstring in `pricing.py` mentions the function was renamed, which is helpful for version control context, but typically this belongs in the commit message rather than the code itself.\n*   **Rounding Strategy**: Standard `round()` in Python 3 uses \"round half to even\" (Banker's rounding). Depending on local tax/accounting regulations, you may be legally required to use a specific rounding mode (e.g., always round up). Using `decimal.Decimal` with `ROUND_HALF_UP` is safer for financial applications. \n\n**Example Refactor (pricing.py):**\n```python\nfrom decimal import Decimal, ROUND_HALF_UP\n\ndef compute_total(prices, tax_rate):\n    total = sum(Decimal(str(p)) for p in prices)\n    taxed = total * (1 + Decimal(str(tax_rate)))\n    return taxed.quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP)\n```",
+      "bug_found": {
+        "case_33-b1": true
+      },
+      "findings": [
+        {
+          "text": "ImportError due to renamed function in pricing.py",
+          "matches_bug_id": "case_33-b1"
+        },
+        {
+          "text": "Floating-point arithmetic precision errors in currency calculations",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Hardcoded tax rate magic number",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Potential rounding strategy mismatch for financial regulations",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_34",
+      "files": [
+        "users.py",
+        "profile.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_34-b1",
+          "file": "profile.py",
+          "anchor": "return user[\"name\"].title()",
+          "category": "reliability",
+          "severity": "high",
+          "title": "None from another file is not handled",
+          "description": "find_user in users.py returns None for an unknown id, and the id comes from the URL. profile.py indexes the result without checking, so an unknown id raises TypeError.",
+          "cross_file": true
+        }
+      ],
+      "review": "As a senior software engineer, here is my review of the provided code:\n\n### Bugs & Critical Issues\n*   **Potential `TypeError` / `KeyError`:** In `get_display_name`, if `find_user` returns `None` (which it is explicitly designed to do when a user is not found), the code will crash with `TypeError: 'NoneType' object is not subscriptable` when trying to access `user[\"name\"]`.\n*   **Data Integrity:** The code assumes that every user dictionary in the `users` list contains the key `\"name\"`. If a user record is missing this key, the application will raise a `KeyError`.\n\n### Suggestions for Improvement\n*   **Handle Missing Users:** Implement a graceful fallback in `get_display_name`. For example, return `\"Unknown\"` or raise a custom exception that the caller can handle (e.g., a 404 response).\n*   **Efficiency:** `find_user` performs an O(n) linear scan. If this function is called frequently, consider converting the `users` list into a dictionary (keyed by `id`) before performing lookups to achieve O(1) complexity.\n*   **Type Hinting:** Add Python type hints to improve readability and catch potential bugs early with static analysis tools (e.g., `mypy`).\n    *   *Example:* `def find_user(users: list[dict], user_id: int) -> dict | None:`\n*   **Input Validation:** The `user_id` passed from a URL is typically a string. If the `id` values in your `users` list are integers, the comparison `user[\"id\"] == user_id` will always be `False`. Ensure you are casting the URL parameter to the correct type.\n*   **Defensive Programming:** Use `.get()` when accessing dictionary keys to prevent `KeyError` exceptions if the data schema is inconsistent:\n    *   *Example:* `user.get(\"name\", \"Unknown\").title()`",
+      "bug_found": {
+        "case_34-b1": true
+      },
+      "findings": [
+        {
+          "text": "get_display_name crashes with TypeError if find_user returns None",
+          "matches_bug_id": "case_34-b1"
+        },
+        {
+          "text": "Potential KeyError if the 'name' key is missing from the user dictionary",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Potential type mismatch between URL parameter and user ID (string vs integer)",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_35",
+      "files": [
+        "timer.py",
+        "worker.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_35-b1",
+          "file": "worker.py",
+          "anchor": "time.sleep(retry_delay(attempt))",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Milliseconds passed where seconds are expected",
+          "description": "retry_delay returns milliseconds but time.sleep takes seconds, so the worker waits 1000 times too long (500 seconds instead of 0.5). Needs division by 1000.",
+          "cross_file": true
+        }
+      ],
+      "review": "As a senior software engineer, here is my review of the provided code:\n\n### Bugs & Critical Issues\n*   **Unit Mismatch (Critical):** `retry_delay` documentation states it returns **milliseconds**, but `time.sleep()` expects **seconds**. Your worker will sleep 1,000x longer than intended (e.g., attempt 0 sleeps 500 seconds instead of 0.5 seconds).\n*   **Floating Point/Integer logic:** If `attempt` is 0, the delay is 500ms (0.5s). If you intend for the first retry to be immediate or shorter, consider the starting exponent carefully.\n\n### Suggestions for Improvement\n*   **Parameterize Backoff:** Hardcoding `500` makes the function inflexible. Consider adding a `base_delay` argument with a default value.\n*   **Add Jitter:** Exponential backoff without \"jitter\" (randomness) can lead to the \"Thundering Herd\" problem, where many failed workers retry at the exact same millisecond, potentially crashing your downstream service.\n    *   *Suggestion:* `return (base_delay * (2 ** attempt)) + random.uniform(0, 100)`\n*   **Type Hinting:** Add type hints to improve IDE support and catch errors early.\n    *   `def retry_delay(attempt: int) -> float:`\n*   **Unit Clarity:** Rename the function to `retry_delay_seconds` or return a `timedelta` object to make the unit of time explicit and prevent future logic errors.\n\n### Recommended Refactor (Example)\n```python\n# timer.py\nimport random\n\ndef retry_delay(attempt: int, base_delay_ms: int = 500) -> float:\n    \"\"\"Return how long to wait before retry, in SECONDS.\"\"\"\n    delay_ms = base_delay_ms * (2 ** attempt)\n    # Add jitter to prevent thundering herd\n    jitter = random.randint(0, 100)\n    return (delay_ms + jitter) / 1000.0\n```",
+      "bug_found": {
+        "case_35-b1": true
+      },
+      "findings": [
+        {
+          "text": "Unit mismatch between milliseconds returned by retry_delay and seconds expected by time.sleep.",
+          "matches_bug_id": "case_35-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_36",
+      "files": [
+        "mailer.py",
+        "notify.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_36-b1",
+          "file": "notify.py",
+          "anchor": "send_email(user_email, f\"Your order",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Required argument missing in call to another file",
+          "description": "send_email in mailer.py needs three arguments (to, subject, body), but notify.py passes two, so the call raises TypeError.",
+          "cross_file": true
+        }
+      ],
+      "review": "Here is the code review for the provided diff:\n\n*   **Bug (Argument Mismatch):** In `notify.py`, `send_email` is called with only two arguments, but the function definition in `mailer.py` expects three (`to`, `subject`, `body`). This will raise a `TypeError` at runtime.\n*   **Missing Error Handling:** The `send_email` function lacks any validation (e.g., checking if `to` is a valid email format) or error handling (e.g., `try/except` for network/SMTP failures).\n*   **Hard-coded/Implicit Logic:** `notify_shipped` currently lacks a `body` argument. You should define a template for the body and pass it to `send_email`.\n*   **Type Hinting:** Consider adding type hints to improve readability and catch potential bugs early (e.g., `def send_email(to: str, subject: str, body: str) -> None:`).\n*   **Documentation:** While docstrings are present, they should ideally follow a standard format (like Google or NumPy style) to include parameter descriptions.\n*   **Testing:** There are no unit tests for these functions. Since `send_email` currently prints to `stdout`, it is difficult to test without mocking. Consider separating the logic from the I/O.\n\n**Suggested Fix for `notify.py`:**\n```python\ndef notify_shipped(user_email, order_id):\n    subject = f\"Your order {order_id} has shipped.\"\n    body = f\"Hi, your order {order_id} is on its way!\"\n    send_email(user_email, subject, body)\n```",
+      "bug_found": {
+        "case_36-b1": true
+      },
+      "findings": [
+        {
+          "text": "In notify.py, send_email is called with only two arguments, but the function definition in mailer.py expects three.",
+          "matches_bug_id": "case_36-b1"
+        },
+        {
+          "text": "The send_email function lacks any validation or error handling for network/SMTP failures.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_37",
+      "files": [
+        "status.py",
+        "accounts.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_37-b1",
+          "file": "accounts.py",
+          "anchor": "== \"ACTIVE\"",
+          "category": "logic",
+          "severity": "high",
+          "title": "Status compared in the wrong letter case",
+          "description": "status.py says statuses are stored as lowercase ('active'), but accounts.py compares with 'ACTIVE', so no account can ever log in.",
+          "cross_file": true
+        }
+      ],
+      "review": "This code contains a critical bug and a few architectural issues. Here is my review:\n\n*   **Critical Bug (Case Mismatch):** The `can_log_in` function checks for `\"ACTIVE\"`, but `status.py` defines the constant as `\"active\"`. The function will always return `False`, effectively locking all users out of the system.\n*   **Use Constants:** Instead of hardcoding the string `\"ACTIVE\"`, use the `STATUS_ACTIVE` constant defined in `status.py`. This ensures consistency and prevents bugs if the underlying value changes.\n*   **Type Safety/Robustness:** Using a dictionary (`account[\"status\"]`) is fragile. If the `\"status\"` key is missing, the code will raise a `KeyError`. Consider using a TypedDict, a Data Class, or a Pydantic model to enforce the existence of the field.\n*   **Consider Enums:** Instead of loose string constants, consider using `enum.Enum` (or `StrEnum` in Python 3.11+). This provides better IDE autocompletion, prevents accidental assignment of invalid strings, and makes the code more maintainable.\n\n### Recommended Refactor:\n\n**status.py**\n```python\nfrom enum import StrEnum\n\nclass AccountStatus(StrEnum):\n    ACTIVE = \"active\"\n    SUSPENDED = \"suspended\"\n```\n\n**accounts.py**\n```python\nfrom status import AccountStatus\n\ndef can_log_in(account):\n    # Use .get() to prevent KeyErrors and compare against the Enum\n    return account.get(\"status\") == AccountStatus.ACTIVE\n```",
+      "bug_found": {
+        "case_37-b1": true
+      },
+      "findings": [
+        {
+          "text": "The can_log_in function compares against 'ACTIVE' instead of 'active', causing it to always return False.",
+          "matches_bug_id": "case_37-b1"
+        },
+        {
+          "text": "Accessing account['status'] directly will raise a KeyError if the key is missing.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_38",
+      "files": [
+        "paging.py",
+        "views.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_38-b1",
+          "file": "views.py",
+          "anchor": "return get_page(products, page_number)",
+          "category": "logic",
+          "severity": "high",
+          "title": "1-based page number passed to a 0-based function",
+          "description": "The URL page starts at 1 but get_page expects pages starting at 0, so ?page=1 skips the first page and the last page is out of range. Needs page_number - 1.",
+          "cross_file": true
+        }
+      ],
+      "review": "### Code Review: Paging Logic\n\nThe current implementation has an \"off-by-one\" error due to the mismatch between the `page_number` (1-indexed) and `get_page` (0-indexed).\n\n#### Bugs\n*   **Off-by-one error:** In `views.py`, you pass `page_number` (starts at 1) directly to `get_page` (starts at 0). This causes the first page to return index 10-19 instead of 0-9.\n*   **Negative Page Bug:** If a user passes `?page=0` or a negative number, `get_page` might return unexpected results or slices.\n*   **Out-of-Bounds Handling:** `get_page` does not check if the calculated `start` index exceeds the length of the list, which could return an empty list or unexpected data depending on the `items` type.\n\n#### Suggestions for Improvement\n*   **Decouple Indexing:** Either adjust the index in `views.py` before passing it to the helper, or update `get_page` to handle 1-based indexing explicitly if that is the standard for your API.\n*   **Input Validation:** Add a check to ensure `page` is never less than 0 or 1 to prevent unexpected behavior.\n*   **Type Safety:** `query_params.get` can return `None`. While `int()` handles the default, consider what happens if `?page=abc` is passed (it will raise a `ValueError`). Wrap in a `try/except` or use a validation utility.\n*   **Documentation:** Explicitly document the expected indexing convention in the docstring of `get_page` to prevent future developers from making this mistake.\n\n#### Recommended Refactor (Snippet)\n```python\n# paging.py\ndef get_page(items, page, page_size=10):\n    page = max(0, page) # Ensure non-negative\n    start = page * page_size\n    return items[start:start + page_size]\n\n# views.py\n# Subtract 1 to convert 1-based UI page to 0-based internal index\npage_number = max(0, int(query_params.get(\"page\", 1)) - 1)\nreturn get_page(products, page_number)\n```",
+      "bug_found": {
+        "case_38-b1": true
+      },
+      "findings": [
+        {
+          "text": "Off-by-one error in views.py where 1-indexed page is passed to 0-indexed function",
+          "matches_bug_id": "case_38-b1"
+        },
+        {
+          "text": "Negative page numbers or 0 passed to get_page may cause unexpected results",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of bounds checking in get_page for the start index",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Potential ValueError if query_params.get('page') is not a valid integer",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_39",
+      "files": [
+        "mailer.py",
+        "notify.py",
+        "timer.py",
+        "worker.py"
+      ],
+      "n_files": 4,
+      "label": "clean",
+      "bugs": [],
+      "review": "Here is my code review of the provided diff:\n\n### `mailer.py` / `notify.py`\n*   **Security/Validation:** `send_email` lacks input validation. You should verify `to` is a valid email format before attempting to \"send\" it to prevent injection or invalid processing.\n*   **Hardcoding:** The email body is hardcoded in `notify_shipped`. Consider using a templating engine (like Jinja2) to separate content from logic, making it easier to manage translations or branding changes.\n\n### `timer.py`\n*   **Naming Clarity:** The function name `retry_delay` is clear, but the docstring specifies \"MILLISECONDS.\" It would be safer to include the unit in the function name (e.g., `retry_delay_ms`) to prevent misuse in `worker.py`.\n*   **Potential Overflow:** While unlikely for standard retry counts, `2 ** attempt` grows exponentially. Consider adding a \"max delay\" cap to prevent arbitrarily long wait times.\n\n### `worker.py`\n*   **Coupling:** `wait_before_retry` performs a division by 1000 to convert units. If `retry_delay` changes its internal unit, this code will break silently. \n    *   *Suggestion:* Have `timer.py` provide a helper that returns a `timedelta` object or always returns seconds to keep the abstraction clean.\n*   **Blocking I/O:** `time.sleep` blocks the entire thread. If this worker is intended to be high-performance or async, consider using `await asyncio.sleep()` instead.\n\n### General Observations\n*   **Type Hinting:** None of the functions use type hints. Adding them (e.g., `to: str`, `attempt: int`) would significantly improve maintainability and IDE support.\n*   **Error Handling:** There is no infrastructure for retries or error catching. `send_email` could fail, and the current structure provides no mechanism to retry the email attempt if it does.\n*   **Logging:** `print` statements are used in `mailer.py`. Use the standard `logging` module instead to allow for better control over log levels and output destinations in production.",
+      "bug_found": {},
+      "findings": [
+        {
+          "text": "Lack of input validation in send_email",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Hardcoded email body in notify_shipped",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Potential overflow in retry_delay due to exponential growth",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Blocking I/O in worker.py using time.sleep",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of error handling for email failures",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_40",
+      "files": [
+        "users.py",
+        "profile.py",
+        "paging.py",
+        "views.py"
+      ],
+      "n_files": 4,
+      "label": "clean",
+      "bugs": [],
+      "review": "This code review highlights potential runtime issues and improvements for better robustness.\n\n### `users.py` / `profile.py`\n*   **Key Error Risk:** `user[\"name\"]` assumes the dictionary always contains a `\"name\"` key. If a user record is malformed (missing the key), the application will crash with a `KeyError`. Consider using `.get(\"name\", \"Unknown\")`.\n*   **Performance:** `find_user` is $O(n)$. If `users` is a large list, consider converting it to a dictionary keyed by `id` for $O(1)$ lookups.\n\n### `paging.py`\n*   **Negative Indexing:** If `page` is a negative number, Python\u2019s slice notation `items[start:start + page_size]` will perform negative indexing (counting from the end of the list), which is likely not the desired behavior.\n*   **Recommendation:** Add a guard clause to ensure `start` is non-negative:\n    ```python\n    start = max(0, page * page_size)\n    ```\n\n### `views.py`\n*   **Type Safety:** `int(query_params.get(\"page\", 1))` will raise a `ValueError` if the URL contains a non-integer string (e.g., `?page=abc`). Use a `try-except` block or a validation helper.\n*   **Logic Consistency:** The code handles the 1-based to 0-based conversion correctly, but the interface relies on the caller to provide valid input. Ensure the `query_params` dictionary type is consistent (e.g., standardizing on a MultiDict if using Flask/Django).\n\n### General Suggestions\n*   **Type Hinting:** Add type hints (e.g., `def find_user(users: list[dict], user_id: int) -> dict | None:`) to improve readability and allow static analysis tools like `mypy` to catch errors.\n*   **Documentation:** `paging.py` would benefit from documenting the `page` parameter constraints (i.e., that it expects a non-negative integer).",
+      "bug_found": {},
+      "findings": [
+        {
+          "text": "KeyError risk in profile.py if user dictionary is missing the 'name' key.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Negative indexing in paging.py if page is negative.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "ValueError in views.py if query_params page is not an integer.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    }
+  ]
+}

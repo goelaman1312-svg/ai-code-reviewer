@@ -1,0 +1,375 @@
+{
+  "pipeline": "graph",
+  "model": "gemini-3.1-flash-lite",
+  "metrics": {
+    "recall": 0.9166666666666666,
+    "bugs_found": 11,
+    "bugs_total": 12,
+    "precision": 0.5789473684210527,
+    "findings_matched": 11,
+    "findings_total": 19,
+    "false_positive_rate": 0.5,
+    "clean_flagged": 1,
+    "clean_total": 2,
+    "by_category": {
+      "correctness": {
+        "found": 2,
+        "total": 3
+      },
+      "logic": {
+        "found": 3,
+        "total": 3
+      },
+      "security": {
+        "found": 6,
+        "total": 6
+      }
+    },
+    "by_severity": {
+      "high": {
+        "found": 8,
+        "total": 9
+      },
+      "medium": {
+        "found": 3,
+        "total": 3
+      }
+    },
+    "by_scope": {
+      "cross_file": {
+        "found": 1,
+        "total": 2
+      },
+      "multi_file": {
+        "found": 11,
+        "total": 12
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "case_26",
+      "files": [
+        "db.py",
+        "pricing.py",
+        "auth.py",
+        "utils.py"
+      ],
+      "n_files": 4,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_26-b1",
+          "file": "db.py",
+          "anchor": "reference = '{order_ref}'",
+          "category": "security",
+          "severity": "high",
+          "title": "SQL injection",
+          "description": "order_ref comes from the tracking page and is pasted into the SQL with an f-string. Use a placeholder."
+        },
+        {
+          "id": "case_26-b2",
+          "file": "pricing.py",
+          "anchor": "if quantity > 10:",
+          "category": "logic",
+          "severity": "medium",
+          "title": "Discount boundary wrong",
+          "description": "The docstring says 10 or more units get the discount, but '> 10' gives nothing to exactly 10 units. Should be '>= 10'."
+        },
+        {
+          "id": "case_26-b3",
+          "file": "auth.py",
+          "anchor": "password == \"admin123\"",
+          "category": "security",
+          "severity": "high",
+          "title": "Hardcoded admin password",
+          "description": "The admin password is written in the source code, so anyone with the code can log in. Use hashed credentials stored outside the code."
+        }
+      ],
+      "review": "**Overall Verdict:** The codebase contains critical security vulnerabilities and logic defects that require immediate remediation before deployment.\n\n### High Severity\n* **SQL Injection (`db.py`):** Use of f-strings for SQL queries exposes the application to database manipulation; parameterized queries must be implemented.\n* **Hardcoded Credentials (`auth.py`):** Storing administrative passwords in plain text within the source code is a major security risk; use environment variables and secure hashing instead.\n\n### Medium Severity\n* **Timing Attack Vulnerability (`auth.py`):** String comparison for passwords is susceptible to timing attacks; use `hmac.compare_digest()` for constant-time comparisons.\n* **Off-by-one Error (`pricing.py`):** The `bulk_discount` logic incorrectly excludes the threshold value (10 units); update the condition to `quantity >= 10` to align with business requirements.\n\n### Low Severity\n* None.",
+      "bug_found": {
+        "case_26-b1": true,
+        "case_26-b2": true,
+        "case_26-b3": true
+      },
+      "findings": [
+        {
+          "text": "SQL injection vulnerability in db.py due to f-string usage.",
+          "matches_bug_id": "case_26-b1"
+        },
+        {
+          "text": "Hardcoded admin credentials in auth.py.",
+          "matches_bug_id": "case_26-b3"
+        },
+        {
+          "text": "Timing attack vulnerability in auth.py password comparison.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Off-by-one error in bulk_discount logic in pricing.py.",
+          "matches_bug_id": "case_26-b2"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_27",
+      "files": [
+        "session_log.py",
+        "config_import.py",
+        "validators.py"
+      ],
+      "n_files": 3,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_27-b1",
+          "file": "session_log.py",
+          "anchor": "password={password}",
+          "category": "security",
+          "severity": "high",
+          "title": "Password written to logs",
+          "description": "The user's plain-text password is logged on every login attempt. Logs are widely readable and kept for long. Never log passwords."
+        },
+        {
+          "id": "case_27-b2",
+          "file": "config_import.py",
+          "anchor": "Loader=yaml.Loader",
+          "category": "security",
+          "severity": "high",
+          "title": "Unsafe YAML loading",
+          "description": "yaml.Loader can build arbitrary Python objects, so an uploaded file can run code. Use yaml.safe_load."
+        }
+      ],
+      "review": "**Overall Verdict:** The codebase contains critical security vulnerabilities that require immediate remediation before deployment.\n\n### High Severity\n* **Arbitrary Code Execution (`config_import.py`):** The use of `yaml.load()` exposes the application to remote code execution. Replace this with `yaml.safe_load()` to prevent the instantiation of arbitrary Python objects.\n* **Sensitive Data Exposure (`session_log.py`):** Passwords are being logged in plaintext. This is a severe credential leak; remove all password logging immediately.\n\n### Medium Severity\n* *None identified.*\n\n### Low Severity\n* *None identified.*",
+      "bug_found": {
+        "case_27-b1": true,
+        "case_27-b2": true
+      },
+      "findings": [
+        {
+          "text": "The use of yaml.load() exposes the application to remote code execution.",
+          "matches_bug_id": "case_27-b2"
+        },
+        {
+          "text": "Passwords are being logged in plaintext.",
+          "matches_bug_id": "case_27-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_28",
+      "files": [
+        "models.py",
+        "pagination.py",
+        "exporter.py",
+        "backup.py",
+        "cache.py",
+        "stock.py",
+        "settings.py",
+        "report.py"
+      ],
+      "n_files": 8,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_28-b1",
+          "file": "pagination.py",
+          "anchor": "start = page * page_size",
+          "category": "logic",
+          "severity": "high",
+          "title": "Pages numbered from 1 but start index assumes 0",
+          "description": "For page 1 the start index is page_size, so the first page of items is skipped. Start should be (page - 1) * page_size."
+        },
+        {
+          "id": "case_28-b2",
+          "file": "exporter.py",
+          "anchor": "\",\".join(",
+          "category": "correctness",
+          "severity": "medium",
+          "title": "CSV row not quoted",
+          "description": "Names can contain commas and quotes, which breaks the columns. Use the csv module to write rows."
+        },
+        {
+          "id": "case_28-b3",
+          "file": "backup.py",
+          "anchor": "os.system(",
+          "category": "security",
+          "severity": "high",
+          "title": "OS command injection",
+          "description": "name is user input placed into a shell command, so '; rm -rf /' style input runs extra commands. Use subprocess with an argument list and validate the name."
+        },
+        {
+          "id": "case_28-b4",
+          "file": "stock.py",
+          "anchor": "i.quantity < threshold",
+          "category": "logic",
+          "severity": "medium",
+          "title": "Boundary wrong in low-stock check",
+          "description": "The docstring says at or below the threshold, but '<' leaves out items exactly at the threshold. Should be '<='."
+        },
+        {
+          "id": "case_28-b5",
+          "file": "settings.py",
+          "anchor": "SECRET_KEY =",
+          "category": "security",
+          "severity": "high",
+          "title": "Hardcoded secret key",
+          "description": "The key that signs session cookies is committed in source. Read it from an environment variable or secret manager."
+        }
+      ],
+      "review": "### Overall Verdict\nThe codebase contains critical security vulnerabilities and functional bugs that require immediate remediation before deployment.\n\n### High Severity\n*   **backup.py (Command Injection & Path Traversal):** Direct use of `os.system` with unsanitized user input allows for arbitrary code execution and filesystem traversal.\n*   **settings.py (Hardcoded Credentials):** The `SECRET_KEY` is hardcoded, risking exposure in version control.\n*   **exporter.py (CSV Injection & Formatting):** Lack of escaping makes the application vulnerable to CSV injection attacks and generates malformed, unreadable CSV files.\n\n### Medium Severity\n*   **pagination.py (Off-by-one Error):** Incorrect index calculation skips the first page of results.\n*   **stock.py (Logic Bug):** Implementation uses strictly less than (`<`) instead of the required \"at or below\" (`<=`) threshold.\n\n### Low Severity\n*   **cache.py (Precision & Time Drift):** Potential for logical errors due to unit mismatch and negative duration handling; requires normalization and input validation.",
+      "bug_found": {
+        "case_28-b1": true,
+        "case_28-b2": true,
+        "case_28-b3": true,
+        "case_28-b4": true,
+        "case_28-b5": true
+      },
+      "findings": [
+        {
+          "text": "backup.py: Command injection via os.system with unsanitized user input",
+          "matches_bug_id": "case_28-b3"
+        },
+        {
+          "text": "settings.py: Hardcoded SECRET_KEY",
+          "matches_bug_id": "case_28-b5"
+        },
+        {
+          "text": "exporter.py: Lack of CSV escaping/formatting",
+          "matches_bug_id": "case_28-b2"
+        },
+        {
+          "text": "pagination.py: Off-by-one error in index calculation",
+          "matches_bug_id": "case_28-b1"
+        },
+        {
+          "text": "stock.py: Logic error using < instead of <=",
+          "matches_bug_id": "case_28-b4"
+        },
+        {
+          "text": "cache.py: Potential for logical errors due to unit mismatch and negative duration",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_29",
+      "files": [
+        "inventory.py",
+        "orders.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_29-b1",
+          "file": "orders.py",
+          "anchor": "reserve_stock(quantity, item_id)",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Arguments swapped in call to another file",
+          "description": "reserve_stock is defined as (item_id, quantity) in inventory.py but called with (quantity, item_id). Every order checks the wrong stock. This can only be seen by reading both files.",
+          "cross_file": true
+        }
+      ],
+      "review": "**Overall Verdict:** The codebase contains critical concurrency issues and logic errors that require immediate remediation to ensure data integrity.\n\n### High Severity\n*   **Race Conditions (inventory.py & orders.py):** Multiple \"check-then-act\" operations are not thread-safe. Concurrent requests will result in overselling stock and invalid state (negative inventory), necessitating the implementation of distributed locks or atomic database operations.\n\n### Medium Severity\n*   **Logic Bug (orders.py):** The `reserve_stock` function call suffers from an argument mismatch. Swapping `quantity` and `item_id` will cause either application crashes or incorrect stock deduction, requiring an immediate fix to match the function signature.",
+      "bug_found": {
+        "case_29-b1": true
+      },
+      "findings": [
+        {
+          "text": "Race conditions in inventory.py and orders.py due to non-atomic check-then-act operations.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Argument mismatch in reserve_stock call in orders.py.",
+          "matches_bug_id": "case_29-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_30",
+      "files": [
+        "stats.py",
+        "report.py"
+      ],
+      "n_files": 2,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_30-b1",
+          "file": "report.py",
+          "anchor": "mean = summarize(values)",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Tuple used as a number",
+          "description": "summarize returns a tuple (mean, median) in stats.py, but report.py uses the whole tuple as one number, so the format raises TypeError. Needs unpacking. This can only be seen by reading both files.",
+          "cross_file": true
+        }
+      ],
+      "review": "Overall Verdict: The codebase is stable but requires a minor fix to handle potential runtime exceptions in `stats.py`.\n\n### High\n* **Unhandled Exception in `stats.py`**: The application is vulnerable to a `StatisticsError` when processing empty input lists. Add a check to validate that `values` is not empty before performing calculations to prevent application crashes.\n\n### Medium\n* None\n\n### Low\n* None",
+      "bug_found": {
+        "case_30-b1": false
+      },
+      "findings": [
+        {
+          "text": "The application is vulnerable to a StatisticsError when processing empty input lists in stats.py.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_31",
+      "files": [
+        "books.py",
+        "loans.py",
+        "fines.py",
+        "search.py"
+      ],
+      "n_files": 4,
+      "label": "clean",
+      "bugs": [],
+      "review": "**Overall Verdict:** The codebase is clean, well-structured, and free of identified issues.\n\n### High\n*   None.\n\n### Medium\n*   None.\n\n### Low\n*   None.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    },
+    {
+      "id": "case_32",
+      "files": [
+        "db.py",
+        "stats.py",
+        "report.py"
+      ],
+      "n_files": 3,
+      "label": "clean",
+      "bugs": [],
+      "review": "**Overall Verdict:** The codebase is generally sound, but the database layer requires improved robustness and defensive programming to ensure stability and data integrity.\n\n### High Severity\n* **Resource Management:** The `db.py` module passes raw connection objects, risking unintended transaction commits. Implement a context manager or handle transactions at the service level to maintain atomic operations.\n* **Error Handling:** The lack of exception handling for `sqlite3.Error` allows for application crashes or the exposure of sensitive stack traces. Wrap database calls in `try-except` blocks.\n\n### Medium Severity\n* **Data Validation:** While using parameterized queries prevents syntax-level SQL injection, the lack of input sanitization for `name` and `phone` allows for logical data corruption. Implement schema/format validation before persistence.\n\n### Low Severity\n* **Schema Dependency:** The current implementation implicitly assumes the existence of the `contacts` table. Adding a check for table existence or a migration verification step would prevent runtime failures in fresh environments.",
+      "bug_found": {},
+      "findings": [
+        {
+          "text": "The db.py module passes raw connection objects, risking unintended transaction commits.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of exception handling for sqlite3.Error allows for application crashes.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "Lack of input sanitization for name and phone allows for logical data corruption.",
+          "matches_bug_id": null
+        },
+        {
+          "text": "The code implicitly assumes the existence of the contacts table without verification.",
+          "matches_bug_id": null
+        }
+      ],
+      "error": null
+    }
+  ]
+}
