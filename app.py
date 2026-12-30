@@ -11,6 +11,7 @@ import time
 import threading
 from sqlalchemy import func
 from review_graph import make_graph, BUG_RULES
+from chunking import shorten_patch
 
 load_dotenv()
 
@@ -215,7 +216,7 @@ def process_pr_review(repo_name: str, pr_number: int, head_sha: str):
             review = result["summary"]
         except Exception as e:
             print(f"Graph failed, falling back to single prompt: {e}")
-            diff_text = "".join(f"File: {x['filename']}\n{x['patch']}\n\n" for x in files)
+            diff_text = "".join(f"File: {x['filename']}\n{shorten_patch(x['patch'], 8000)}\n\n" for x in files)
             review = get_ai_review(diff_text)
             if review == AI_UNAVAILABLE_MSG:
                 failed_calls.append(diff_text)

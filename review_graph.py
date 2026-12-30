@@ -1,6 +1,7 @@
 import time
 from typing import TypedDict, List
 from langgraph.graph import StateGraph, START, END
+from chunking import split_patch, shorten_patch, MAX_CHUNKS_PER_FILE
 
 
 # One shared definition of what is worth reporting. Generic advice ("add validation",
@@ -28,26 +29,42 @@ class ReviewState(TypedDict):
     summary: str
 
 
+def merge_chunk_findings(texts):
+    """Combine the answers for the pieces of one file. Pieces with no bugs are dropped."""
+    real = [t for t in texts if t.strip().rstrip(".").lower() != "no issues found"]
+    return "\n".join(real) if real else "No issues found."
+
+
 def make_graph(ask_ai):
     def review_files(state: ReviewState):
         findings = []
         for f in state["files"]:
-            prompt = f"""You are a senior software engineer. Review only this file's diff.
+            # A big diff is cut into pieces (a small one stays as one piece, unchanged).
+            chunks = split_patch(f["patch"])
+            skipped = len(chunks) - MAX_CHUNKS_PER_FILE
+            chunks = chunks[:MAX_CHUNKS_PER_FILE]
+            texts = []
+            for i, chunk in enumerate(chunks, start=1):
+                part = f" (part {i} of {len(chunks)}, the diff of this file was split because it is large)" if len(chunks) > 1 else ""
+                prompt = f"""You are a senior software engineer. Review only this file's diff.
 {BUG_RULES}
 
 List each bug as one short bullet. If there are none, reply exactly: No issues found.
 
-File: {f['filename']}
-{f['patch']}"""
-            text = ask_ai(prompt)
+File: {f['filename']}{part}
+{chunk}"""
+                texts.append(ask_ai(prompt))
+                time.sleep(13)
+            text = merge_chunk_findings(texts)
+            if skipped > 0:
+                text += f"\n(Note: {skipped} more part(s) of this very large file were not reviewed.)"
             findings.append(f"**{f['filename']}**\n{text}")
-            time.sleep(13)
         return {"findings": findings}
 
     def cross_file_check(state: ReviewState):
         # The per-file step cannot see other files, so it misses bugs that only
         # show up when two files are read together (wrong arguments, wrong return type...).
-        joined = "\n\n".join(f"File: {f['filename']}\n{f['patch']}" for f in state["files"])
+        joined = "\n\n".join(f"File: {f['filename']}\n{shorten_patch(f['patch'])}" for f in state["files"])
         prompt = f"""You are a senior software engineer. Below are ALL the files changed in one pull request.
 Look ONLY for bugs that appear because of how these files interact, for example:
 - a function called with the wrong number, order or type of arguments
