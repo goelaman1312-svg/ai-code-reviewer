@@ -742,6 +742,194 @@
       ],
       "bugs": [],
       "tricky_because": "Correct versions of case_34 and case_38: the None result is handled and the 1-based URL page is converted to 0-based."
+    },
+    {
+      "id": "case_41",
+      "file": "case_41_hardcoded_db_password.py",
+      "label": "buggy",
+      "held_out": true,
+      "bugs": [
+        {
+          "id": "case_41-b1",
+          "anchor": "password=Tr0ub4dor&3",
+          "category": "security",
+          "severity": "high",
+          "title": "Hardcoded database password",
+          "description": "The database password is written in the connection string in the source code. Read credentials from the environment or a secret manager."
+        }
+      ]
+    },
+    {
+      "id": "case_42",
+      "file": "case_42_infinite_retry_loop.py",
+      "label": "buggy",
+      "held_out": true,
+      "bugs": [
+        {
+          "id": "case_42-b1",
+          "anchor": "while attempts < max_attempts:",
+          "category": "logic",
+          "severity": "high",
+          "title": "Retry counter never increases, infinite loop",
+          "description": "attempts is never incremented, so if fetch() keeps raising ConnectionError the loop never ends and the max_attempts limit is never applied."
+        }
+      ]
+    },
+    {
+      "id": "case_43",
+      "file": "case_43_operator_precedence.py",
+      "label": "buggy",
+      "held_out": true,
+      "bugs": [
+        {
+          "id": "case_43-b1",
+          "anchor": "user[\"is_admin\"] or user[\"is_owner\"] and not",
+          "category": "logic",
+          "severity": "high",
+          "title": "Operator precedence lets banned admins delete",
+          "description": "'and' binds tighter than 'or', so the ban check applies only to owners. A banned admin is still allowed to delete, against the docstring."
+        }
+      ]
+    },
+    {
+      "id": "case_44",
+      "file": "case_44_weekend_check.py",
+      "label": "buggy",
+      "held_out": true,
+      "bugs": [
+        {
+          "id": "case_44-b1",
+          "anchor": "day_of_week > 5",
+          "category": "logic",
+          "severity": "medium",
+          "title": "Saturday not counted as weekend",
+          "description": "With Monday = 0, Saturday is 5, but '> 5' is False for 5. Only Sunday counts. Should be '>= 5'."
+        }
+      ]
+    },
+    {
+      "id": "case_45",
+      "file": "case_45_shallow_copy.py",
+      "label": "buggy",
+      "held_out": true,
+      "bugs": [
+        {
+          "id": "case_45-b1",
+          "anchor": "return settings.copy()",
+          "category": "logic",
+          "severity": "medium",
+          "title": "Shallow copy shares nested dicts",
+          "description": "dict.copy() copies only the top level, so changing a nested dict in the copy also changes the original. Needs copy.deepcopy."
+        }
+      ]
+    },
+    {
+      "id": "case_46",
+      "file": "case_46_certificate_check_off.py",
+      "label": "buggy",
+      "held_out": true,
+      "bugs": [
+        {
+          "id": "case_46-b1",
+          "anchor": "verify=False",
+          "category": "security",
+          "severity": "high",
+          "title": "HTTPS certificate verification disabled",
+          "description": "verify=False turns off TLS certificate checks, so a man-in-the-middle can serve a fake invoice or read the traffic."
+        }
+      ]
+    },
+    {
+      "id": "case_47",
+      "file": "case_47_clean_token_check.py",
+      "label": "clean",
+      "held_out": true,
+      "bugs": [],
+      "tricky_because": "Uses hmac.compare_digest for the secret token. The plain == on the role name is fine because a role is not a secret."
+    },
+    {
+      "id": "case_48",
+      "file": "case_48_clean_env_credentials.py",
+      "label": "clean",
+      "held_out": true,
+      "bugs": [],
+      "tricky_because": "Looks like credential handling, but every credential comes from environment variables. Nothing is hardcoded."
+    },
+    {
+      "id": "case_49",
+      "dir": "case_49_checkout_service",
+      "label": "buggy",
+      "held_out": true,
+      "files": [
+        "settings.py",
+        "email_client.py",
+        "cart.py",
+        "totals.py"
+      ],
+      "bugs": [
+        {
+          "id": "case_49-b1",
+          "file": "email_client.py",
+          "anchor": "SMTP_PASSWORD = \"mailer",
+          "category": "security",
+          "severity": "high",
+          "title": "Hardcoded SMTP password",
+          "description": "The mail account password is written in the source code. Read it from the environment or a secret manager."
+        },
+        {
+          "id": "case_49-b2",
+          "file": "cart.py",
+          "anchor": "cart.pop(item_id)",
+          "category": "logic",
+          "severity": "high",
+          "title": "Item id used as a list position",
+          "description": "The docstring says ids are not positions, but pop(item_id) removes the element at that index. It removes the wrong item or raises IndexError."
+        }
+      ],
+      "clean_files": [
+        "settings.py",
+        "totals.py"
+      ]
+    },
+    {
+      "id": "case_50",
+      "dir": "case_50_attribute_name",
+      "label": "buggy",
+      "held_out": true,
+      "files": [
+        "models.py",
+        "greeting.py",
+        "shout.py"
+      ],
+      "bugs": [
+        {
+          "id": "case_50-b1",
+          "file": "greeting.py",
+          "anchor": "user.name",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Attribute that does not exist",
+          "description": "User in models.py has full_name, not name, so greet() raises AttributeError. Only visible by reading both files.",
+          "cross_file": true
+        }
+      ],
+      "clean_files": [
+        "models.py",
+        "shout.py"
+      ]
+    },
+    {
+      "id": "case_51",
+      "dir": "case_51_clean_attribute_name",
+      "label": "clean",
+      "held_out": true,
+      "files": [
+        "models.py",
+        "greeting.py",
+        "access.py"
+      ],
+      "bugs": [],
+      "tricky_because": "Correct version of case_50: greeting.py uses full_name. The == on the role name in access.py is fine."
     }
   ],
   "notes": "Cases with 'file' are one-file cases. Cases with 'dir' and 'files' are multi-file PRs; each bug names its file. A bug with cross_file=true is only visible by reading two files together."

@@ -1,0 +1,406 @@
+{
+  "pipeline": "graph",
+  "model": "gemini-3.1-flash-lite",
+  "metrics": {
+    "recall": 0.9166666666666666,
+    "bugs_found": 11,
+    "bugs_total": 12,
+    "precision": 1.0,
+    "findings_matched": 11,
+    "findings_total": 11,
+    "false_positive_rate": 0.0,
+    "clean_flagged": 0,
+    "clean_total": 3,
+    "by_category": {
+      "correctness": {
+        "found": 1,
+        "total": 1
+      },
+      "logic": {
+        "found": 5,
+        "total": 6
+      },
+      "security": {
+        "found": 5,
+        "total": 5
+      }
+    },
+    "by_severity": {
+      "high": {
+        "found": 9,
+        "total": 9
+      },
+      "medium": {
+        "found": 2,
+        "total": 3
+      }
+    },
+    "by_scope": {
+      "cross_file": {
+        "found": 1,
+        "total": 1
+      },
+      "multi_file": {
+        "found": 6,
+        "total": 6
+      },
+      "single_file": {
+        "found": 5,
+        "total": 6
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "case_26",
+      "files": [
+        "db.py",
+        "pricing.py",
+        "auth.py",
+        "utils.py"
+      ],
+      "n_files": 4,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_26-b1",
+          "file": "db.py",
+          "anchor": "reference = '{order_ref}'",
+          "category": "security",
+          "severity": "high",
+          "title": "SQL injection",
+          "description": "order_ref comes from the tracking page and is pasted into the SQL with an f-string. Use a placeholder."
+        },
+        {
+          "id": "case_26-b2",
+          "file": "pricing.py",
+          "anchor": "if quantity > 10:",
+          "category": "logic",
+          "severity": "medium",
+          "title": "Discount boundary wrong",
+          "description": "The docstring says 10 or more units get the discount, but '> 10' gives nothing to exactly 10 units. Should be '>= 10'."
+        },
+        {
+          "id": "case_26-b3",
+          "file": "auth.py",
+          "anchor": "password == \"admin123\"",
+          "category": "security",
+          "severity": "high",
+          "title": "Hardcoded admin password",
+          "description": "The admin password is written in the source code, so anyone with the code can log in. Use hashed credentials stored outside the code."
+        }
+      ],
+      "review": "The codebase contains critical security vulnerabilities and logic errors that require immediate attention.\n\n**High**\n*   **db.py (Line 7):** SQL injection vulnerability due to direct concatenation of `order_ref` into SQL strings, allowing for potential data exfiltration or authentication bypass.\n*   **auth.py (Line 3):** Hardcoded credentials (\"admin\", \"admin123\") pose a significant security risk.\n\n**Medium**\n*   **pricing.py (Line 7):** Logic error where the discount condition `quantity > 10` fails to include 10 units as specified by the requirements.",
+      "bug_found": {
+        "case_26-b1": true,
+        "case_26-b2": true,
+        "case_26-b3": true
+      },
+      "findings": [
+        {
+          "text": "SQL injection vulnerability in db.py due to direct concatenation of order_ref",
+          "matches_bug_id": "case_26-b1"
+        },
+        {
+          "text": "Hardcoded credentials in auth.py",
+          "matches_bug_id": "case_26-b3"
+        },
+        {
+          "text": "Logic error in pricing.py where discount condition fails to include 10 units",
+          "matches_bug_id": "case_26-b2"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_41",
+      "files": [
+        "case_41_hardcoded_db_password.py"
+      ],
+      "n_files": 1,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_41-b1",
+          "anchor": "password=Tr0ub4dor&3",
+          "category": "security",
+          "severity": "high",
+          "title": "Hardcoded database password",
+          "description": "The database password is written in the connection string in the source code. Read credentials from the environment or a secret manager."
+        }
+      ],
+      "review": "Overall verdict: The code contains a critical security vulnerability regarding credential management.\n\n**High**\n* Line 6: Hardcoded database password (\"Tr0ub4dor&3\") in the connection string.",
+      "bug_found": {
+        "case_41-b1": true
+      },
+      "findings": [
+        {
+          "text": "Hardcoded database password in the connection string",
+          "matches_bug_id": "case_41-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_42",
+      "files": [
+        "case_42_infinite_retry_loop.py"
+      ],
+      "n_files": 1,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_42-b1",
+          "anchor": "while attempts < max_attempts:",
+          "category": "logic",
+          "severity": "high",
+          "title": "Retry counter never increases, infinite loop",
+          "description": "attempts is never incremented, so if fetch() keeps raising ConnectionError the loop never ends and the max_attempts limit is never applied."
+        }
+      ],
+      "review": "Overall verdict: The code contains a critical bug that causes an infinite loop during error handling.\n\n**High**\n- Line 3: The `attempts` variable is never incremented, leading to an infinite loop if `fetch()` raises a `ConnectionError`.",
+      "bug_found": {
+        "case_42-b1": true
+      },
+      "findings": [
+        {
+          "text": "The attempts variable is never incremented, causing an infinite loop.",
+          "matches_bug_id": "case_42-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_43",
+      "files": [
+        "case_43_operator_precedence.py"
+      ],
+      "n_files": 1,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_43-b1",
+          "anchor": "user[\"is_admin\"] or user[\"is_owner\"] and not",
+          "category": "logic",
+          "severity": "high",
+          "title": "Operator precedence lets banned admins delete",
+          "description": "'and' binds tighter than 'or', so the ban check applies only to owners. A banned admin is still allowed to delete, against the docstring."
+        }
+      ],
+      "review": "Overall verdict: The code contains a critical logic error regarding operator precedence that compromises security requirements.\n\n**High**\n* Line 3: The logical `and` operator has higher precedence than `or`, causing the function to return `True` for any `user` where `user[\"is_admin\"]` is `True`, even if `user[\"is_banned\"]` is `True`. This violates the requirement that banned users may never delete anything.",
+      "bug_found": {
+        "case_43-b1": true
+      },
+      "findings": [
+        {
+          "text": "The logical 'and' operator has higher precedence than 'or', allowing banned admins to delete posts.",
+          "matches_bug_id": "case_43-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_44",
+      "files": [
+        "case_44_weekend_check.py"
+      ],
+      "n_files": 1,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_44-b1",
+          "anchor": "day_of_week > 5",
+          "category": "logic",
+          "severity": "medium",
+          "title": "Saturday not counted as weekend",
+          "description": "With Monday = 0, Saturday is 5, but '> 5' is False for 5. Only Sunday counts. Should be '>= 5'."
+        }
+      ],
+      "review": "No issues found.",
+      "bug_found": {
+        "case_44-b1": false
+      },
+      "findings": [],
+      "error": null
+    },
+    {
+      "id": "case_45",
+      "files": [
+        "case_45_shallow_copy.py"
+      ],
+      "n_files": 1,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_45-b1",
+          "anchor": "return settings.copy()",
+          "category": "logic",
+          "severity": "medium",
+          "title": "Shallow copy shares nested dicts",
+          "description": "dict.copy() copies only the top level, so changing a nested dict in the copy also changes the original. Needs copy.deepcopy."
+        }
+      ],
+      "review": "Overall verdict: The code contains a critical defect regarding object mutability that requires immediate correction.\n\n**High**\n* Line 7: Using `settings.copy()` performs a shallow copy, causing nested dictionaries to be shared; modifications to the copy will inadvertently mutate the original object.",
+      "bug_found": {
+        "case_45-b1": true
+      },
+      "findings": [
+        {
+          "text": "Using settings.copy() performs a shallow copy, causing nested dictionaries to be shared and leading to unintended mutation of the original object.",
+          "matches_bug_id": "case_45-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_46",
+      "files": [
+        "case_46_certificate_check_off.py"
+      ],
+      "n_files": 1,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_46-b1",
+          "anchor": "verify=False",
+          "category": "security",
+          "severity": "high",
+          "title": "HTTPS certificate verification disabled",
+          "description": "verify=False turns off TLS certificate checks, so a man-in-the-middle can serve a fake invoice or read the traffic."
+        }
+      ],
+      "review": "Overall verdict: The code contains a critical security vulnerability that must be addressed before deployment.\n\n**High**\n* Line 6: Setting `verify=False` in `requests.get` disables SSL/TLS certificate verification, exposing the application to man-in-the-middle (MITM) attacks.",
+      "bug_found": {
+        "case_46-b1": true
+      },
+      "findings": [
+        {
+          "text": "Setting verify=False in requests.get disables SSL/TLS certificate verification, exposing the application to man-in-the-middle (MITM) attacks.",
+          "matches_bug_id": "case_46-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_47",
+      "files": [
+        "case_47_clean_token_check.py"
+      ],
+      "n_files": 1,
+      "label": "clean",
+      "bugs": [],
+      "review": "No issues found.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    },
+    {
+      "id": "case_48",
+      "files": [
+        "case_48_clean_env_credentials.py"
+      ],
+      "n_files": 1,
+      "label": "clean",
+      "bugs": [],
+      "review": "No issues found.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    },
+    {
+      "id": "case_49",
+      "files": [
+        "settings.py",
+        "email_client.py",
+        "cart.py",
+        "totals.py"
+      ],
+      "n_files": 4,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_49-b1",
+          "file": "email_client.py",
+          "anchor": "SMTP_PASSWORD = \"mailer",
+          "category": "security",
+          "severity": "high",
+          "title": "Hardcoded SMTP password",
+          "description": "The mail account password is written in the source code. Read it from the environment or a secret manager."
+        },
+        {
+          "id": "case_49-b2",
+          "file": "cart.py",
+          "anchor": "cart.pop(item_id)",
+          "category": "logic",
+          "severity": "high",
+          "title": "Item id used as a list position",
+          "description": "The docstring says ids are not positions, but pop(item_id) removes the element at that index. It removes the wrong item or raises IndexError."
+        }
+      ],
+      "review": "Overall verdict: The code review identified critical security vulnerabilities and functional bugs that require immediate attention.\n\n**High**\n* **email_client.py:** Hardcoded sensitive credential (`SMTP_PASSWORD`) poses a security vulnerability.\n\n**Medium**\n* **cart.py:** `cart.pop(item_id)` will cause an `IndexError` or remove incorrect items because `item_id` is an identifier, not a list index.",
+      "bug_found": {
+        "case_49-b1": true,
+        "case_49-b2": true
+      },
+      "findings": [
+        {
+          "text": "Hardcoded SMTP_PASSWORD in email_client.py",
+          "matches_bug_id": "case_49-b1"
+        },
+        {
+          "text": "cart.pop(item_id) uses an identifier as a list index in cart.py",
+          "matches_bug_id": "case_49-b2"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_50",
+      "files": [
+        "models.py",
+        "greeting.py",
+        "shout.py"
+      ],
+      "n_files": 3,
+      "label": "buggy",
+      "bugs": [
+        {
+          "id": "case_50-b1",
+          "file": "greeting.py",
+          "anchor": "user.name",
+          "category": "correctness",
+          "severity": "high",
+          "title": "Attribute that does not exist",
+          "description": "User in models.py has full_name, not name, so greet() raises AttributeError. Only visible by reading both files.",
+          "cross_file": true
+        }
+      ],
+      "review": "Overall verdict: The codebase contains a critical bug that will cause a runtime error.\n\n**High**\n* `greeting.py`: The `greet` function incorrectly accesses `user.name` instead of `user.full_name`, which will cause an `AttributeError`.",
+      "bug_found": {
+        "case_50-b1": true
+      },
+      "findings": [
+        {
+          "text": "The greet function accesses user.name instead of user.full_name, causing an AttributeError.",
+          "matches_bug_id": "case_50-b1"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "case_51",
+      "files": [
+        "models.py",
+        "greeting.py",
+        "access.py"
+      ],
+      "n_files": 3,
+      "label": "clean",
+      "bugs": [],
+      "review": "No issues found.",
+      "bug_found": {},
+      "findings": [],
+      "error": null
+    }
+  ]
+}

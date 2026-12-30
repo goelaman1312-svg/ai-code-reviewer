@@ -2,7 +2,7 @@
 
 Ground truth for measuring the AI code reviewer.
 
-- `cases/` - 40 cases: 25 single-file (19 buggy, 6 clean) and 15 multi-file PRs (case_26 to case_40, in folders, 2 to 8 files each)
+- `cases/` - 51 cases: 33 single-file and 18 multi-file PRs (case_26 to case_40 and case_49 to case_51, in folders, 2 to 8 files each)
 - `labels.json` - every intended bug: location (text anchor), category, severity, explanation
 - `../validate_dataset.py` - checks the labels match the code (`python eval/validate_dataset.py`)
 
@@ -19,10 +19,10 @@ Ground truth for measuring the AI code reviewer.
 For each buggy case, a labeled bug counts as **found** if the review describes that problem
 (same code location or same root cause). Then:
 
-- **Recall** = bugs found / 38 labeled bugs
+- **Recall** = bugs found / 47 labeled bugs
 - **Precision** = real findings / all findings the reviewer made
   (a finding on a clean case is a false positive unless it is a genuine issue)
-- **False-positive rate** = clean cases that received a bug report / 10
+- **False-positive rate** = clean cases that received a bug report / 13
 
 Breakdowns by category and severity show where the reviewer is weak.
 
@@ -46,3 +46,11 @@ same patterns written correctly, to check the reviewer stays quiet.
 These are marked `held_out: true`. They were written AFTER the cross-file step was added to the
 pipeline, and the pipeline must not be tuned on them. If a prompt is changed to fix a miss here,
 write new held-out cases before quoting any number.
+
+## Fresh held-out cases (case_41 to case_51)
+
+Written after the v2.1 prompt fix and never used to tune any prompt. They use bug types the prompt rules do not
+mention (infinite retry loop, operator precedence, off-by-one on a weekday, shallow copy, a missing attribute),
+plus hardcoded credentials in new forms (database password, SMTP password) and a disabled TLS certificate check.
+Three clean cases (case_47, case_48, case_51) look suspicious but are correct, to check that the reviewer
+does not over-report.

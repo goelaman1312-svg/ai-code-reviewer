@@ -12,6 +12,7 @@ Metrics: **recall** = labeled bugs found. **precision** = findings that were lab
 - v1: LangGraph, one prompt per file, then a summary prompt
 - v1.1: v1 plus a cross-file step, because v1 missed a bug that spans two files
 - v2: strict "definite bugs only" rules, because v1.1 was right but noisy (precision about 25%)
+- v2.1: two wording fixes to v2, because v2 stopped reporting hardcoded login passwords (see below)
 
 | Version | Cases | Recall | Precision | Clean flagged |
 |---|---|---|---|---|
@@ -25,6 +26,8 @@ Metrics: **recall** = labeled bugs found. **precision** = findings that were lab
 | v2 | 7 multi-file (26-32) | 11/12 | 11/11 (100%) | 0/2 |
 | v2 | 8 cross-file (33-40, no longer held-out) | 6/6 | 6/6 (100%) | 0/2 |
 | v2 | all 40 cases | 37/38 (97%) | 37/37 (100%) | 0/10 |
+| v2.1 | case_26 (the regression) | 3/3 | 3/3 (100%) | - |
+| v2.1 | fresh held-out cases 41-51 | 8/9 | 8/8 (100%) | 0/3 |
 
 What v2 changed: precision went from 25-67% to 100% on the multi-file cases and the clean cases stopped
 being flagged. The price was one missed bug: `case_26` lost the hardcoded admin password (`password == "admin123"`),
@@ -119,3 +122,29 @@ that depends on code that is not shown. Do not invent vulnerabilities that do no
 - Summary prompt: use ONLY the issues listed, add no advice of its own, ignore "No issues found" entries, leave out
   empty severity headings, merge duplicates, and reply "No issues found." if nothing real is listed.
 - app.py fallback: now uses the same rules instead of asking for "suggestions for improvement".
+
+## v2.1 - fix for the lost hardcoded password
+
+Problem: in `case_26` v2 stopped reporting `password == "admin123"`. Tracing the pipeline showed the per-file step
+for `auth.py` reported a theoretical timing attack on `==` instead. Asking that one file 5 times: v1 reported the
+hardcoded password 5/5 times, v2 reported it 0/5 times. The summary step dropped nothing.
+
+Likely cause: the rules said "hardcoded secret" (read as API keys) and "weak hashing of passwords" (steered the
+model to look for password-related flaws), so it found a theoretical flaw and stopped.
+
+Two wording changes in BUG_RULES:
+- "hardcoded secret" became "hardcoded secrets or credentials such as passwords, API keys and tokens written in the source"
+- added "theoretical timing attacks on ordinary string comparison" to the do-not-report list
+
+An extra phrase ("disabled certificate checks") was deliberately NOT added, because a fresh test case
+(case_46, `verify=False`) tests exactly that, and it must stay unseen by the prompt.
+
+### v2.1 result
+
+`case_26` found the hardcoded admin password again (3/3). On the 11 fresh cases, never used to tune a prompt, the
+reviewer found 8 of 9 bugs with no false alarms (all 3 suspicious-looking clean cases stayed clean).
+
+The one miss is `case_44`: `return day_of_week > 5` for "Saturday and Sunday, Monday = 0". The review said
+"No issues found." This is a plain off-by-one that v1 style prompts would probably catch. It is a likely cost of the
+strict "definite bugs only" rules: the reviewer now stays silent when it is not sure. One run only, so it could also
+be chance; a repeat run would tell.
