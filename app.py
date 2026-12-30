@@ -3,7 +3,6 @@ from fastapi import FastAPI, Request, HTTPException
 from github import Github, Auth, GithubException
 from dotenv import load_dotenv
 from db import SessionLocal, Review
-import os
 import json
 import hmac
 import hashlib
@@ -12,6 +11,8 @@ import time
 import threading
 import logging
 import jobs
+import settings
+from settings import MAX_INLINE_COMMENTS, MODEL_NAME, QUOTA_PAUSE_SECONDS
 from log_setup import setup_logging
 from sqlalchemy import func
 from review_graph import make_graph, BUG_RULES
@@ -37,9 +38,9 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan)
 
-GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
+GITHUB_TOKEN = settings.github_token()
+GEMINI_API_KEY = settings.gemini_api_key()
+WEBHOOK_SECRET = settings.webhook_secret()
 
 
 def check_required_settings() -> None:
@@ -63,7 +64,6 @@ check_required_settings()
 auth = Auth.Token(GITHUB_TOKEN)
 gh = Github(auth=auth)
 
-MODEL_NAME = "gemini-3.1-flash-lite"
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 # GitHub sends one "pull_request" webhook for many things. These are the ones we review:
@@ -114,12 +114,11 @@ def verify_signature(body: bytes, signature_header: str) -> bool:
 #   per day:    waiting a bit does NOT help (it resets only the next day), so we stop at once.
 # When the daily limit is hit we remember it for a while, so the other files of the same
 # review (and the next PRs) fail instantly instead of each one waiting 80 seconds.
-QUOTA_PAUSE_SECONDS = 3600
 
 # The worker runs one review at a time, but a review makes many AI calls. To stay under
 # Gemini's per-minute limit we keep at least this many seconds between two calls.
 # A company on a paid plan can lower it (environment variable) without touching the code.
-MIN_SECONDS_BETWEEN_CALLS = float(os.getenv("GEMINI_MIN_SECONDS_BETWEEN_CALLS", "13"))
+MIN_SECONDS_BETWEEN_CALLS = settings.min_seconds_between_calls()
 _call_lock = threading.Lock()
 _last_call_time = 0.0
 
@@ -225,10 +224,6 @@ def save_review(repo_name, pr_number, head_sha, files_count, review_text):
         log.info("Review saved to database!")
     except Exception as e:
         log.error(f"Review posted, but saving to database failed: {e}")
-
-
-# GitHub limits how fast comments can be made, and a wall of comments is hard to read.
-MAX_INLINE_COMMENTS = 20
 
 
 def post_review(repo, pr, head_sha: str, title: str, findings: list, notes: list, info: list = ()) -> None:

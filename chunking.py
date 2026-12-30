@@ -8,9 +8,7 @@ we can, so a piece never starts in the middle of a change.
 A small diff is returned unchanged (one piece), so normal reviews behave exactly as before.
 """
 
-MAX_CHUNK_CHARS = 12000      # biggest piece we send to the AI in one call
-MAX_CHUNKS_PER_FILE = 5      # more pieces than this = too many AI calls for the free tier
-OVERVIEW_CHARS_PER_FILE = 6000  # per file, when the AI must see all files at once
+from settings import MAX_CHUNK_CHARS, MAX_CHUNKS_PER_FILE, OVERVIEW_CHARS_PER_FILE
 
 CUT_NOTE = "\n[... rest of this file's diff left out because it is too long ...]"
 

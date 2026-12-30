@@ -1,14 +1,12 @@
-import os
 from datetime import datetime
 from dotenv import load_dotenv
+import settings
 from sqlalchemy import create_engine, text, Column, Integer, String, Text, DateTime, UniqueConstraint
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 load_dotenv()
 
-DATABASE_URL = os.getenv("DATABASE_URL").replace(
-    "postgresql://", "postgresql+psycopg://", 1
-)
+DATABASE_URL = settings.database_url()
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_recycle=300)
 SessionLocal = sessionmaker(bind=engine)

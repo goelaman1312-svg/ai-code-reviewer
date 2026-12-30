@@ -17,8 +17,10 @@ from fnmatch import fnmatchcase
 import yaml
 from github import GithubException
 
+from settings import MAX_FILES_PER_REVIEW
+
 CONFIG_FILE = ".reviewer.yml"
-MAX_FILES_LIMIT = 8  # the free Gemini limit: a repository may ask for fewer, never more
+MAX_FILES_LIMIT = MAX_FILES_PER_REVIEW  # a repository may ask for fewer, never more
 MAX_RULES_CHARS = 2000
 
 
