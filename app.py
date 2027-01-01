@@ -399,6 +399,12 @@ def show_dashboard():
     return dashboard.render(dashboard.collect_data())
 
 
+@app.api_route("/health", methods=["GET", "HEAD"])
+def health():
+    """For the wake-up ping. It must not touch the database, so the database can rest."""
+    return {"status": "ok"}
+
+
 @app.get("/stats", dependencies=[Depends(limit_page_visits)])
 def stats():
     with SessionLocal() as session:

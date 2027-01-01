@@ -13,11 +13,12 @@ Job life cycle:   waiting --> running --> done
                      +-- retry --+--> failed (after MAX_ATTEMPTS)
 """
 import logging
+import threading
 import time
 from collections import namedtuple
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from db import SessionLocal, ReviewJob
@@ -29,10 +30,16 @@ WAITING, RUNNING, DONE, FAILED = "waiting", "running", "done", "failed"
 MAX_ATTEMPTS = 3              # how many times one job may be tried
 RETRY_DELAY_SECONDS = 60      # wait this long (times the attempt number) before a retry
 STUCK_AFTER_SECONDS = 30 * 60  # a job "running" longer than this is assumed dead
-POLL_SECONDS = 2              # how often the worker looks for a new job
+POLL_SECONDS = 2              # pause after a database problem is this times 5
+# With nothing to do, the worker does NOT keep asking the database: a free database
+# (Neon) can only rest, and save its monthly hours, if nobody asks it anything.
+# A new job wakes the worker at once; this is only the fallback check.
+IDLE_CHECK_SECONDS = 30 * 60
 RECOVERY_EVERY_SECONDS = 60   # how often the worker looks for stuck jobs
 
 Job = namedtuple("Job", "id repo_name pr_number head_sha attempts")
+
+_new_job = threading.Event()  # "a new job has arrived, wake up"
 
 
 def _now() -> datetime:
@@ -46,6 +53,7 @@ def enqueue_job(repo_name: str, pr_number: int, head_sha: str) -> bool:
         session.add(ReviewJob(repo_name=repo_name, pr_number=pr_number, head_sha=head_sha, status=WAITING))
         try:
             session.commit()
+            _new_job.set()
             return True
         except IntegrityError:
             session.rollback()  # a job for this exact commit exists already
@@ -64,7 +72,28 @@ def enqueue_job(repo_name: str, pr_number: int, head_sha: str) -> bool:
                     started_at=None, finished_at=None)
         )
         session.commit()
+        if result.rowcount == 1:
+            _new_job.set()
         return result.rowcount == 1
+
+
+def seconds_until_next_job() -> float:
+    """How long the worker may rest: until a retry is due, at most IDLE_CHECK_SECONDS."""
+    with SessionLocal() as session:
+        due = session.execute(
+            select(func.min(ReviewJob.run_after)).where(ReviewJob.status == WAITING)
+        ).scalar()
+    if due is None:
+        return IDLE_CHECK_SECONDS
+    return min(max((due - _now()).total_seconds(), 1), IDLE_CHECK_SECONDS)
+
+
+def _rest(seconds: float, stop_event) -> None:
+    """Wait without touching the database, until a new job, a stop, or the time is up."""
+    end = time.monotonic() + seconds
+    while not stop_event.is_set() and time.monotonic() < end:
+        if _new_job.wait(min(1, max(end - time.monotonic(), 0))):
+            return
 
 
 def claim_next_job():
@@ -155,8 +184,9 @@ def run_worker(handler, stop_event) -> None:
                 recovered = requeue_stuck_jobs()
                 if recovered:
                     log.warning(f"Put {recovered} stuck job(s) back in the queue")
+            _new_job.clear()  # before looking, so a job that arrives meanwhile is not missed
             if not run_one(handler):
-                stop_event.wait(POLL_SECONDS)
+                _rest(seconds_until_next_job(), stop_event)
         except Exception as e:  # noqa: BLE001 - e.g. the database is briefly down
             log.exception("Worker problem, will keep going")
             stop_event.wait(POLL_SECONDS * 5)

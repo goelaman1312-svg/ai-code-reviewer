@@ -243,6 +243,34 @@ class QueueRules(Base):
             worker.join(timeout=10)
         self.assertFalse(worker.is_alive())
 
+    def test_an_idle_worker_does_not_keep_asking_the_database_but_wakes_for_a_new_job(self):
+        import threading
+        import time
+        done, stop = threading.Event(), threading.Event()
+        with mock.patch.object(jobs, "claim_next_job", wraps=jobs.claim_next_job) as looked:
+            worker = threading.Thread(target=jobs.run_worker, args=(lambda job: done.set(), stop))
+            worker.start()
+            try:
+                time.sleep(3)
+                self.assertEqual(looked.call_count, 1)  # looked once, then rested
+                jobs.enqueue_job(REPO, 7, SHA_1)
+                self.assertTrue(done.wait(timeout=5), "a new job did not wake the worker")
+            finally:
+                stop.set()
+                worker.join(timeout=10)
+        self.assertFalse(worker.is_alive())
+
+    def test_the_worker_rests_only_until_a_retry_is_due(self):
+        self.assertEqual(jobs.seconds_until_next_job(), jobs.IDLE_CHECK_SECONDS)
+        jobs.enqueue_job(REPO, 7, SHA_1)
+        jobs.run_one(mock.Mock(side_effect=RuntimeError("boom")))  # retry in 60 seconds
+        self.assertTrue(50 < jobs.seconds_until_next_job() <= 60)
+
+    def test_health_page_answers_the_ping_without_the_database(self):
+        with mock.patch.object(appmod, "SessionLocal", side_effect=AssertionError("database used")):
+            self.assertEqual(self.client.get("/health").status_code, 200)
+            self.assertEqual(self.client.head("/health").status_code, 200)
+
     def test_the_worker_starts_and_stops_with_the_server(self):
         started = []
         with mock.patch.object(appmod.jobs, "run_worker", side_effect=lambda handler, stop: started.append(handler)):
