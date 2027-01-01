@@ -18,7 +18,7 @@ import time
 from collections import namedtuple
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from db import SessionLocal, ReviewJob
@@ -35,6 +35,8 @@ POLL_SECONDS = 2              # pause after a database problem is this times 5
 # (Neon) can only rest, and save its monthly hours, if nobody asks it anything.
 # A new job wakes the worker at once; this is only the fallback check.
 IDLE_CHECK_SECONDS = 30 * 60
+KEEP_DONE_JOBS_DAYS = 30      # finished jobs older than this are deleted
+CLEANUP_EVERY_SECONDS = 24 * 60 * 60
 RECOVERY_EVERY_SECONDS = 60   # how often the worker looks for stuck jobs
 
 Job = namedtuple("Job", "id repo_name pr_number head_sha attempts")
@@ -160,6 +162,19 @@ def requeue_stuck_jobs() -> int:
         return gave_up + again
 
 
+def delete_old_jobs() -> int:
+    """Finished jobs would pile up forever, so delete the old ones. Only "done" jobs:
+    failed ones are kept so the problem can still be looked at. The review history is in
+    another table and is not touched."""
+    cutoff = _now() - timedelta(days=KEEP_DONE_JOBS_DAYS)
+    with SessionLocal() as session:
+        deleted = session.execute(
+            delete(ReviewJob).where(ReviewJob.status == DONE, ReviewJob.finished_at < cutoff)
+        ).rowcount
+        session.commit()
+        return deleted
+
+
 def run_one(handler) -> bool:
     """Take one job and run handler(job) on it. Returns True if a job was processed."""
     job = claim_next_job()
@@ -177,6 +192,7 @@ def run_one(handler) -> bool:
 def run_worker(handler, stop_event) -> None:
     """The worker loop: runs until stop_event is set. Only ONE job runs at a time."""
     last_recovery = 0.0
+    last_cleanup = None  # None = clean once when the server starts
     while not stop_event.is_set():
         try:
             if time.time() - last_recovery >= RECOVERY_EVERY_SECONDS:
@@ -184,6 +200,11 @@ def run_worker(handler, stop_event) -> None:
                 recovered = requeue_stuck_jobs()
                 if recovered:
                     log.warning(f"Put {recovered} stuck job(s) back in the queue")
+            if last_cleanup is None or time.time() - last_cleanup >= CLEANUP_EVERY_SECONDS:
+                last_cleanup = time.time()
+                removed = delete_old_jobs()
+                if removed:
+                    log.info(f"Deleted {removed} old finished job(s)")
             _new_job.clear()  # before looking, so a job that arrives meanwhile is not missed
             if not run_one(handler):
                 _rest(seconds_until_next_job(), stop_event)

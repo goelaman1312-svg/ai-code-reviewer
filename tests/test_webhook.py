@@ -271,6 +271,20 @@ class QueueRules(Base):
             self.assertEqual(self.client.get("/health").status_code, 200)
             self.assertEqual(self.client.head("/health").status_code, 200)
 
+    def test_only_old_finished_jobs_are_deleted(self):
+        old = jobs._now() - jobs.timedelta(days=jobs.KEEP_DONE_JOBS_DAYS + 1)
+        new = jobs._now() - jobs.timedelta(days=1)
+        rows = [(1, "done", old), (2, "done", new), (3, "failed", old), (4, "waiting", old), (5, "running", None)]
+        with SessionLocal() as session:
+            for number, status, finished in rows:
+                session.add(ReviewJob(repo_name=REPO, pr_number=number, head_sha=SHA_1,
+                                      status=status, finished_at=finished))
+            session.commit()
+        save_old_review(SHA_1)
+        self.assertEqual(jobs.delete_old_jobs(), 1)
+        self.assertEqual([j.pr_number for j in all_jobs()], [2, 3, 4, 5])
+        self.assertEqual(len(all_reviews()), 1)  # the history is not touched
+
     def test_the_worker_starts_and_stops_with_the_server(self):
         started = []
         with mock.patch.object(appmod.jobs, "run_worker", side_effect=lambda handler, stop: started.append(handler)):
